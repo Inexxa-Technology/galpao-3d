@@ -1,0 +1,24 @@
+{
+  "name": "sqlserver-node",
+  "version": "1.0.0",
+  "description": "",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --env-file=.env server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.9",
+    "express": "^5.3.0",
+    "mssql": "^12.7.13",
+    "read-excel-file": "^9.3.14",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,21 @@
+
+node_modules/
+
+# Build / Next.js
+.next/
+out/
+dist/
+build/
+
+# Variáveis de ambiente e segredos
+.env
+.env.*
+*.local
+
+# Logs
+*.log
+npm-debug.log*
+
+# SO / editor
+.DS_Store
+Thumbs.db
