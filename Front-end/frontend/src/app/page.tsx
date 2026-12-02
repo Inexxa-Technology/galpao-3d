@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Galpao3D from '../components/Galpao3D';
+import PainelAnalitico from '../components/PainelAnalitico';
 import {
   Armazem,
   buscarArmazens,
@@ -9,10 +10,14 @@ import {
   Unidade,
 } from '../services/unidadesService';
 
+type Visao = '3d' | 'analitico';
+
 export default function Home() {
   const [unidades, setUnidades] = useState<Unidade[]>([]);
   const [armazens, setArmazens] = useState<Armazem[]>([]);
   const [armazemAtual, setArmazemAtual] = useState<string | null>(null);
+  // Visão atual: 3D (padrão) ou tela analítica (tabela).
+  const [visao, setVisao] = useState<Visao>('3d');
 
   // Lista de armazéns (botões de navegação), atualizada a cada 30 s.
   useEffect(() => {
@@ -81,13 +86,39 @@ export default function Home() {
   }, [armazemAtual]);
 
   return (
-    <main className="h-screen w-screen overflow-hidden bg-[#0a0f1a]">
-      <Galpao3D
-        unidades={unidades}
-        armazens={armazens}
-        armazemAtual={armazemAtual}
-        onSelecionarArmazem={setArmazemAtual}
-      />
+    <main className="relative h-screen w-screen overflow-hidden bg-[#0a0f1a]">
+      {visao === '3d' ? (
+        <Galpao3D
+          unidades={unidades}
+          armazens={armazens}
+          armazemAtual={armazemAtual}
+          onSelecionarArmazem={setArmazemAtual}
+        />
+      ) : (
+        <PainelAnalitico unidades={unidades} />
+      )}
+
+      {/* Alternador flutuante entre a visão 3D e a analítica */}
+      <div className="fixed bottom-6 right-6 z-50 flex overflow-hidden rounded-full border border-[#31415c] bg-[#0c1424]/95 shadow-2xl backdrop-blur-md">
+        {(
+          [
+            ['3d', '🧊 3D'],
+            ['analitico', ' Analítico'],
+          ] as [Visao, string][]
+        ).map(([v, label]) => (
+          <button
+            key={v}
+            type="button"
+            onClick={() => setVisao(v)}
+            aria-pressed={visao === v}
+            className={`px-8 py-4 text-base font-bold transition ${
+              visao === v ? 'bg-blue-500/30 text-white' : 'text-slate-300 hover:bg-white/5'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </main>
   );
 }

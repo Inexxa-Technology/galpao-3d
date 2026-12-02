@@ -26,6 +26,13 @@ export interface Armazem {
   total: number;
 }
 
+// Estoque mínimo (sfst) por armazém + item, vindo da whwmd210.
+export interface EstoqueMinimo {
+  armazem: string;
+  item: string;
+  estoqueMinimo: number;
+}
+
 // Lista de armazéns para os botões de navegação: [{ codigo, total }]
 export async function buscarArmazens(): Promise<Armazem[]> {
   const resposta = await fetch(`${API}/armazens`, { cache: 'no-store' });
@@ -56,4 +63,18 @@ export async function buscarUnidades(
   const dados = await resposta.json();
 
   return dados.unidades;
+}
+
+// Mínimos de estoque (sfst) por armazém + item, vindos da whwmd210.
+// Tolera a ausência do endpoint: se o backend ainda não expõe
+// /estoque-minimo, devolve lista vazia (a aba mostra o aviso).
+export async function buscarEstoqueMinimo(): Promise<EstoqueMinimo[]> {
+  try {
+    const resposta = await fetch(`${API}/estoque-minimo`, { cache: 'no-store' });
+    if (!resposta.ok) return [];
+    const dados = await resposta.json();
+    return dados.minimos ?? [];
+  } catch {
+    return [];
+  }
 }

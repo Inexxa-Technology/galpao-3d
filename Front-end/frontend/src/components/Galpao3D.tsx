@@ -1684,6 +1684,9 @@ export default function Galpao3D({
     const termo = normalizarBusca(codigoBusca);
     if (!termo) return null;
 
+     const 
+
+
     const campoBusca = (u: UnidadeERP) =>
       modoBusca === 'grupo' ? u.grupoItem : u.item;
 

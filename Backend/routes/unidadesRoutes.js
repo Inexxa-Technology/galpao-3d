@@ -13,3 +13,5 @@ router.get('/', (req, res) => {
 });
 
 export default router; 
+
+// faz a requisição das unidades vinda do front-end e retorna um json 

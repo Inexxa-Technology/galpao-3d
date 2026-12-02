@@ -10,3 +10,6 @@ export const config = {
     trustServerCertificate: process.env.DB_TRUST_SERVER_CERTIFICATE === 'true',
   },
 };
+
+///esse codigo vai pegar as variaveis do env e processar.
+///o dotvenv é acompanhado do process.env  
