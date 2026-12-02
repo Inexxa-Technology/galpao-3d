@@ -1567,6 +1567,7 @@ export default function Galpao3D({
       unidadesUnicas.map((u) => String(u.item ?? '').trim()).filter(Boolean),
     );
 
+
     const porArmazem = new Map<string, number>();
     unidadesUnicas.forEach((u) => {
       const armazem = String(u.armazem || 'Não informado').trim();
@@ -1635,7 +1636,7 @@ export default function Galpao3D({
 
     return {
       totalUnidades: unidadesUnicas.length,
-      totalItens: itens.size,
+      totalItens: itens.size, 
       mapeadas,
       semMapeamento: unidadesUnicas.length - mapeadas,
       porArmazem: Array.from(porArmazem.entries())
@@ -1712,6 +1713,10 @@ export default function Galpao3D({
   const numero = (valor: number) =>
     valor.toLocaleString('pt-BR');
 
+ 
+
+
+
   // Lista de armazéns vinda da API (todos eles, com a contagem completa).
   // Sem ela, cai para o que dá para contar nas unidades carregadas.
   const listaArmazens = armazens.length
@@ -1721,6 +1726,7 @@ export default function Galpao3D({
     (soma, a) => soma + a.total,
     0,
   );
+
 
   return (
     <main
@@ -1962,22 +1968,25 @@ export default function Galpao3D({
             <section className="rounded-xl border border-[#263650] bg-[#111c2e]/95 p-3 shadow-xl backdrop-blur-md">
               <h2 className="text-[9px] font-bold tracking-[0.15em] text-slate-400">RESUMO DO ESTOQUE</h2>
               <div className="mt-3 space-y-2">
-                <div className="flex items-center justify-between text-[10px]">
+                <div className="flex items-center justify-between text-[12px]">
                   <span className="text-slate-400">Itens distintos</span>
                   <strong>{numero(indicadores.totalItens)}</strong>
                 </div>
-                <div className="flex items-center justify-between text-[10px]">
+                <div className="flex items-center justify-between text-[12px]">
                   <span className="text-slate-400">Grupos de item</span>
                   <strong>{numero(gruposItem.length)}</strong>
                 </div>
-                <div className="flex items-center justify-between text-[10px]">
+                <div className="flex items-center justify-between text-[12px]">
                   <span className="text-slate-400">Armazéns identificados</span>
                   <strong>{listaArmazens.length}</strong>
+                </div>
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="text-slate-400">Locais Identificados</span>
+                  <strong>{indicadores.capacidadeTotal}</strong>
                 </div>
               </div>
             </section>
           </aside>
-
           <div className="flex-1" aria-hidden="true" />
 
           <aside className="pointer-events-auto hidden w-[215px] shrink-0 flex-col gap-3 overflow-y-auto lg:flex">
