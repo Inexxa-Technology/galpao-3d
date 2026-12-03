@@ -19,6 +19,9 @@ export interface Unidade {
 
   // Grupo de item (citg) — usado para colorir as caixas por grupo
   grupoItem: string | null;
+
+  sfst: string | number | null;
+
 }
 
 export interface Armazem {

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, Html } from '@react-three/drei';
-import { Vector3, type Group } from 'three';
+import { Vector3, type Group, type MeshStandardMaterial } from 'three';
 import type { Unidade } from '../services/unidadesService';
 
 interface PrateleiraConfig {
@@ -67,6 +67,8 @@ const OPACIDADE_APAGADA = 0.1;
 const COR_CAIXA_PADRAO = '#C9A36B';
 // Cor usada quando uma mesma posição guarda itens de grupos diferentes.
 const COR_GRUPO_MISTO = '#9aa0a6';
+// Cor de alerta (laranja vivo) para caixas de itens abaixo do estoque mínimo.
+const COR_ALERTA = '#ff5500';
 
 // Paleta categórica estável. Cores distinguíveis entre si e legíveis
 // sobre o fundo claro do galpão.
@@ -447,6 +449,7 @@ function CaixasEstoque({
   prateleiras,
   codigoBusca,
   modoBusca,
+  itensAbaixoMinimo,
   enderecoSelecionado,
   onSelecionarCaixa,
 }: {
@@ -454,6 +457,7 @@ function CaixasEstoque({
   prateleiras: PrateleiraConfig[];
   codigoBusca: string;
   modoBusca: ModoBusca;
+  itensAbaixoMinimo: Set<string>;
   enderecoSelecionado: string | null;
   onSelecionarCaixa: (detalhe: CaixaDetalhe) => void;
 }) {
@@ -559,6 +563,15 @@ function CaixasEstoque({
         // As demais caixas (busca ativa e sem o termo) ficam translúcidas.
         const apagada = termoBusca !== '' && !destacada;
 
+        // Caixa em alerta: contém pelo menos um item abaixo do estoque mínimo.
+       const alerta = itens.some((it) =>
+  itensAbaixoMinimo.has(it.trim().toUpperCase()),
+);
+
+// NOVO: só os itens desta caixa que estão abaixo do mínimo
+const itensEmAlerta = itens.filter((it) =>
+  itensAbaixoMinimo.has(it.trim().toUpperCase()),
+);
         const detalhe: CaixaDetalhe = {
           endereco,
           partes: endereco.split('-'),
@@ -580,6 +593,8 @@ function CaixasEstoque({
             larguraCaixa={larguraCaixa}
             destacada={destacada}
             apagada={apagada}
+            alerta={alerta}
+            itensEmAlerta={itensEmAlerta}
             selecionada={enderecoSelecionado === endereco}
             onSelecionar={() => onSelecionarCaixa(detalhe)}
             position={[coordenadas.x, coordenadas.y, coordenadas.z]}
@@ -610,6 +625,7 @@ function CaixasSemPosicao({
   prateleiras,
   codigoBusca,
   modoBusca,
+  itensAbaixoMinimo,
   enderecoSelecionado,
   onSelecionarCaixa,
 }: {
@@ -617,6 +633,7 @@ function CaixasSemPosicao({
   prateleiras: PrateleiraConfig[];
   codigoBusca: string;
   modoBusca: ModoBusca;
+  itensAbaixoMinimo: Set<string>;
   enderecoSelecionado: string | null;
   onSelecionarCaixa: (detalhe: CaixaDetalhe) => void;
 }) {
@@ -816,6 +833,7 @@ function CaixasSemPosicao({
             corGrupo={corDaPosicao(grupos)}
             destacada={combinaUnidade(unidade)}
             apagada={termoBusca !== '' && !combinaUnidade(unidade)}
+            alerta={itensAbaixoMinimo.has(unidade.item.trim().toUpperCase())}
             selecionada={enderecoSelecionado === endereco}
             onSelecionar={() => onSelecionarCaixa(detalhe)}
             position={[
@@ -845,6 +863,8 @@ function CaixaInterativa({
   larguraCaixa = LARGURA_CAIXA,
   destacada,
   apagada = false,
+  alerta = false,
+  itensEmAlerta = [],
   selecionada = false,
   onSelecionar,
   position,
@@ -862,7 +882,10 @@ function CaixaInterativa({
   destacada: boolean;
   // Com busca ativa, as caixas que não são o item procurado ficam translúcidas.
   apagada?: boolean;
+  // Caixa de item abaixo do estoque mínimo (pisca em âmbar).
+  alerta?: boolean;
   // Caixa escolhida no painel lateral (fica levantada e destacada).
+  itensEmAlerta?: string[];
   selecionada?: boolean;
   onSelecionar?: () => void;
   position: [number, number, number];
@@ -870,9 +893,13 @@ function CaixaInterativa({
 }) {
   const [mouseSobre, setMouseSobre] = useState(false);
   const caixaRef = useRef<Group>(null);
+  const materialRef = useRef<MeshStandardMaterial>(null);
 
   // A caixa "reage" tanto ao mouse quanto à seleção pelo painel.
   const ativa = mouseSobre || selecionada;
+
+  // O alerta só "pisca" quando não há busca ativa nem seleção (elas têm prioridade).
+  const alertaAtivo = alerta && !destacada && !selecionada;
 
   // Mesma técnica das prateleiras: `key` recria o material com o novo estado
   // de transparência e `depthWrite` desligado deixa ver através da caixa.
@@ -883,25 +910,53 @@ function CaixaInterativa({
   };
   const chaveMaterial = apagada ? 'apagada' : 'solida';
 
-  // Cor final da caixa: vermelho se destacada pela busca; teal se selecionada
-  // no painel; senão a cor do grupo de item (citg).
-  const corCaixa = destacada ? '#e11d1d' : selecionada ? '#3bd6c6' : corGrupo;
-  const corEmissao = destacada ? '#ff2a2a' : selecionada ? '#2fd6c6' : corGrupo;
-  const corFita = destacada ? '#8f1111' : escurecer(corGrupo, 0.28);
+  // Cor final da caixa: vermelho se destacada pela busca; teal se selecionada;
+  // âmbar se em alerta (item abaixo do mínimo); senão a cor do grupo (citg).
+  const corCaixa = destacada
+    ? '#e11d1d'
+    : selecionada
+      ? '#3bd6c6'
+      : alertaAtivo
+        ? COR_ALERTA
+        : corGrupo;
+  const corEmissao = destacada
+    ? '#ff2a2a'
+    : selecionada
+      ? '#2fd6c6'
+      : alertaAtivo
+        ? '#ff7a1a'
+        : corGrupo;
+  const corFita = destacada
+    ? '#8f1111'
+    : alertaAtivo
+      ? '#8a3400'
+      : escurecer(corGrupo, 0.28);
 
-  // Animação suave: a caixa sobe e cresce um pouco quando o mouse passa.
-  useFrame((_, delta) => {
+  // Animação: a caixa sobe/cresce no hover, e as caixas em alerta pulsam em âmbar.
+  useFrame((state, delta) => {
     const grupo = caixaRef.current;
-    if (!grupo) return;
+    if (grupo) {
+      const passo = Math.min(1, delta * 10);
+      const alvoY = ativa ? 0.25:  0;
+      const alvoEscala = ativa ? 1.25 : 1;
 
-    const passo = Math.min(1, delta * 10);
-    const alvoY = ativa ? 0.14 : 0;
-    const alvoEscala = ativa ? 1.08 : 1;
+      grupo.position.y += (alvoY - grupo.position.y) * passo;
+      grupo.scale.setScalar(
+        grupo.scale.x + (alvoEscala - grupo.scale.x) * passo,
+      );
+    }
 
-    grupo.position.y += (alvoY - grupo.position.y) * passo;
-    grupo.scale.setScalar(
-      grupo.scale.x + (alvoEscala - grupo.scale.x) * passo,
-    );
+    const material = materialRef.current;
+    if (material) {
+      if (alertaAtivo) {
+        // Pulso de alerta: brilho âmbar entrando e saindo.
+        const pulso =
+          0.3 + 0.7 * (0.5 + 0.5 * Math.sin(state.clock.elapsedTime * 8));
+        material.emissiveIntensity = pulso;
+      } else {
+        material.emissiveIntensity = ativa ? 0.32 : 0;
+      }
+    }
   });
 
   return (
@@ -918,12 +973,13 @@ function CaixaInterativa({
             ]}
           />
           <meshStandardMaterial
+            ref={materialRef}
             key={chaveMaterial}
             color={corCaixa}
             roughness={0.88}
             metalness={0}
             emissive={corEmissao}
-            emissiveIntensity={ativa ? 0.32 : 0}
+            emissiveIntensity={0}
             {...materialApagar}
           />
         </mesh>
@@ -980,9 +1036,9 @@ function CaixaInterativa({
       {/* Etiqueta flutuante */}
       {mouseSobre && (
         <Html
-          position={[0, ALTURA_CAIXA / 2 + 0.5, 0]}
+          position={[0, ALTURA_CAIXA / 2 + 1.5, 0]}
           center
-          distanceFactor={9}
+          distanceFactor={10}
           zIndexRange={[100, 0]}
           style={{
             pointerEvents: 'none',
@@ -999,7 +1055,7 @@ function CaixaInterativa({
           <div
             style={{
               position: 'relative',
-              minWidth: '170px',
+              minWidth: '150px',
               overflow: 'hidden',
               borderRadius: '12px',
               border: '1px solid #31415c',
@@ -1017,7 +1073,9 @@ function CaixaInterativa({
                 height: '4px',
                 background: destacada
                   ? 'linear-gradient(90deg, #e11d1d, #ff6b6b)'
-                  : `linear-gradient(90deg, ${corGrupo}, ${escurecer(corGrupo, 0.25)})`,
+                  : alerta
+                    ? 'linear-gradient(90deg, #ff6a00, #ff9d3c)'
+                    : `linear-gradient(90deg, ${corGrupo}, ${escurecer(corGrupo, 0.25)})`,
               }}
             />
 
@@ -1049,6 +1107,49 @@ function CaixaInterativa({
                   </span>
                 ))}
               </div>
+
+             {/* Alerta de estoque mínimo */}
+{alerta && (
+  <div style={{ marginBottom: '8px' }}>
+    <div
+      style={{
+        display: 'inline-block',
+        padding: '2px 10px',
+        borderRadius: '999px',
+        background: 'rgba(255, 106, 0, 0.18)',
+        border: '1px solid rgba(255, 106, 0, 0.65)',
+        color: '#ff9d3c',
+        fontSize: '11px',
+        fontWeight: 800,
+        letterSpacing: '0.04em',
+      }}
+    >
+      ⚠ Abaixo do mínimo
+    </div>
+
+    {itensEmAlerta.length > 0 && (
+      <select
+        style={{
+          marginTop: '6px',
+          width: 'auto',
+          padding: '3px 8px',
+          borderRadius: '4px',
+          background: '#141f33',
+          color: '#ffd4a8',
+          border: '1px solid rgba(255, 106, 0, 0.5)',
+          fontSize: '11px',
+          fontWeight: 700,
+        }}
+      >
+        {itensEmAlerta.map((it) => (
+          <option key={it} value={it}>
+            {it}
+          </option>
+        ))}
+      </select>
+    )}
+  </div>
+)}
 
               {/* Grupo de item (citg): bolinha com a cor + código */}
               {grupos.length > 0 && (
@@ -1330,6 +1431,7 @@ function Ambiente({
   unidades,
   codigoBusca,
   modoBusca,
+  itensAbaixoMinimo,
   girando,
   foco,
   enderecoSelecionado,
@@ -1339,6 +1441,7 @@ function Ambiente({
   unidades: UnidadeERP[];
   codigoBusca: string;
   modoBusca: ModoBusca;
+  itensAbaixoMinimo: Set<string>;
   girando: boolean;
   foco: FocoPrateleira;
   enderecoSelecionado: string | null;
@@ -1438,6 +1541,7 @@ function Ambiente({
         prateleiras={prateleiras}
         codigoBusca={codigoBusca}
         modoBusca={modoBusca}
+        itensAbaixoMinimo={itensAbaixoMinimo}
         enderecoSelecionado={enderecoSelecionado}
         onSelecionarCaixa={onSelecionarCaixa}
       />
@@ -1448,6 +1552,7 @@ function Ambiente({
         prateleiras={prateleiras}
         codigoBusca={codigoBusca}
         modoBusca={modoBusca}
+        itensAbaixoMinimo={itensAbaixoMinimo}
         enderecoSelecionado={enderecoSelecionado}
         onSelecionarCaixa={onSelecionarCaixa}
       />
@@ -1679,13 +1784,38 @@ export default function Galpao3D({
       );
   }, [unidadesERP]);
 
+  // Itens (do armazém atual) abaixo do estoque mínimo: contagem de caixas < sfst.
+  // Alimenta o destaque âmbar (pulsante) das caixas no 3D.
+  const itensAbaixoMinimo = useMemo(() => {
+    const porHuid = new Map<string, UnidadeERP>();
+    unidadesERP.forEach((u) => {
+      if (u.unidadeGestao) porHuid.set(String(u.unidadeGestao), u);
+    });
+
+    const contagem = new Map<string, number>();
+    const minimo = new Map<string, number>();
+
+    Array.from(porHuid.values()).forEach((u) => {
+      const item = String(u.item ?? '').trim().toUpperCase();
+      if (!item) return;
+      contagem.set(item, (contagem.get(item) ?? 0) + (Number(u.quantidade) || 0)); 
+      const sfst = Number((u as unknown as { sfst?: unknown }).sfst) || 0;
+      minimo.set(item, Math.max(minimo.get(item) ?? 0, sfst));
+    });
+
+    const abaixo = new Set<string>();
+    contagem.forEach((qtd, item) => {
+      const min = minimo.get(item) ?? 0;
+      if (min > 0 && qtd < min) abaixo.add(item);
+    });
+
+    return abaixo;
+  }, [unidadesERP]);
+
   // Resultado da busca: quantas unidades batem com o termo e quantas estão no 3D.
   const resultadoBusca = useMemo(() => {
     const termo = normalizarBusca(codigoBusca);
     if (!termo) return null;
-
-     const 
-
 
     const campoBusca = (u: UnidadeERP) =>
       modoBusca === 'grupo' ? u.grupoItem : u.item;
@@ -1715,10 +1845,6 @@ export default function Galpao3D({
 
   const numero = (valor: number) =>
     valor.toLocaleString('pt-BR');
-
- 
-
-
 
   // Lista de armazéns vinda da API (todos eles, com a contagem completa).
   // Sem ela, cai para o que dá para contar nas unidades carregadas.
@@ -1759,6 +1885,7 @@ export default function Galpao3D({
             unidades={unidadesERP}
             codigoBusca={codigoBusca}
             modoBusca={modoBusca}
+            itensAbaixoMinimo={itensAbaixoMinimo}
             girando={girando}
             foco={foco}
             enderecoSelecionado={caixaSelecionada?.endereco ?? null}

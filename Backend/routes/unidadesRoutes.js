@@ -13,5 +13,4 @@ router.get('/', (req, res) => {
 });
 
 export default router; 
-
-// faz a requisição das unidades vinda do front-end e retorna um json 
+// faz a rota /api/unidades que retorna as unidades de gestão, filtradas por armazém, se fornecido.

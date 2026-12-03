@@ -14,6 +14,8 @@ export function normalizarUnidade(registro) {
         posicao: registro.cdf_psca,
 
         // Grupo de item (citg) vindo da view, usado para colorir as caixas por grupo
-        grupoItem: registro.citg
+        grupoItem: registro.citg,
+        sfst: registro.sfst
+
     };
 }
