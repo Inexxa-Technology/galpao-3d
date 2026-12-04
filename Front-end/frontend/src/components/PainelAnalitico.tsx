@@ -188,7 +188,7 @@ function AbaLista({ linhas, armazens }: { linhas: Linha[]; armazens: string[] })
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
           placeholder="Buscar por item, HUID, grupo, local, lote..."
-          className="min-w-[240px] flex-1 rounded-lg border border-[#31415c] bg-[#141f33] px-3 py-2 text-xs text-white outline-none placeholder:text-slate-500"
+          className="min-w-[240px] flex-1 rounded-lg border border-[#31415c] bg-[#141f33] px-3 py-2 text-15px text-white outline-none placeholder:text-slate-500"
         />
         <select
           value={armazem}
@@ -207,7 +207,7 @@ function AbaLista({ linhas, armazens }: { linhas: Linha[]; armazens: string[] })
 
       {/* Tabela */}
       <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-[#263650]">
-        <table className="w-full border-collapse text-[11px]">
+        <table className="w-full border-collapse text-[15px]">
           <thead className="sticky top-0 z-10 bg-[#111c2e]">
             <tr>
               {COLUNAS.map((c) => (
@@ -247,7 +247,7 @@ function AbaLista({ linhas, armazens }: { linhas: Linha[]; armazens: string[] })
       </div>
 
       {filtradas.length > LIMITE_LINHAS && (
-        <p className="text-center text-[10px] text-slate-500">
+        <p className="text-center text-[15px] text-slate-100">
           Mostrando {numeroBR(LIMITE_LINHAS)} de {numeroBR(filtradas.length)} linhas. Refine a busca ou o armazém.
         </p>
       )}
@@ -304,13 +304,9 @@ function AbaEstoque({ linhas, armazens }: { linhas: Linha[]; armazens: string[] 
       <div className="flex h-full items-center justify-center">
         <div className="max-w-md rounded-2xl border border-[#263650] bg-[#111c2e]/95 p-6 text-center">
           <p className="text-2xl">📦</p>
-          <p className="mt-2 text-sm font-semibold text-slate-100">Sem estoque mínimo informado</p>
+          <p className="mt-2 text-sm font-semibold text-slate-100">Sem estoque mínimo</p>
           <p className="mt-2 text-xs leading-relaxed text-slate-400">
-            Nenhum item deste armazém tem estoque de segurança
-            (<code className="text-slate-200">sfst</code> &gt; 0) chegando pela view.
-            Confirme se a <code className="text-slate-200">VW_UNIDADE_GESTÃO</code> está
-            trazendo a coluna <code className="text-slate-200">sfst</code> da
-            <code className="text-slate-200"> whwmd210</code>.
+            
           </p>
         </div>
       </div>
@@ -325,10 +321,10 @@ function AbaEstoque({ linhas, armazens }: { linhas: Linha[]; armazens: string[] 
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
           placeholder="Buscar item..."
-          className="min-w-[50px] flex-1 rounded-lg border border-[#31415c] bg-[#141f33] px-4 py-2 text-xs text-[15px]  outline-none placeholder:text-slate-10"
+          className="min-w-[100px] flex-1 rounded-lg border border-[#31415c] bg-[#141f33] px-4 py-2 text-xs text-[15px]  outline-none placeholder:text-slate-10"
         />
         <select
-        
+
           value={armazem}
           className="rounded-lg border border-[#31415c] bg-[#141f33] px-3 py-2 text-xs text-[15px] outline-none"
         >

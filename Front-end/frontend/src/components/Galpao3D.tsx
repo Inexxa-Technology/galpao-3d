@@ -68,16 +68,18 @@ const COR_CAIXA_PADRAO = '#C9A36B';
 // Cor usada quando uma mesma posição guarda itens de grupos diferentes.
 const COR_GRUPO_MISTO = '#9aa0a6';
 // Cor de alerta (laranja vivo) para caixas de itens abaixo do estoque mínimo.
-const COR_ALERTA = '#ff5500';
+const COR_ALERTA = '#ff2200';
 
 // Paleta categórica estável. Cores distinguíveis entre si e legíveis
 // sobre o fundo claro do galpão.
 const PALETA_GRUPOS = [
-  '#4e79a7', '#f28e2b', '#59a14f', '#e15759',
-  '#b07aa1', '#76b7b2', '#edc948', '#ff9da7',
+  '#4e79a7', '#f28e2b', '#59a14f', '#eb8b8c',
+  '#b07aa1', '#76b7b2', '#edc948', '#be777e',
   '#9c6b4f', '#86bcb6', '#5b8ff9', '#d48265',
   '#7262fd', '#2ca02c', '#c17ba0', '#8c6d31',
 ];
+
+// precisa gerar a cor automaticamente 
 
 // Normaliza o código do grupo (citg) para uma chave estável.
 function normalizarGrupo(valor: unknown) {
@@ -1059,7 +1061,7 @@ function CaixaInterativa({
               overflow: 'hidden',
               borderRadius: '12px',
               border: '1px solid #31415c',
-              background: 'rgba(12, 20, 36, 0.94)',
+              background: 'rgba(12, 16, 24, 0.94)',
               boxShadow: '0 10px 28px rgba(8, 15, 30, 0.45)',
               backdropFilter: 'blur(6px)',
               color: '#ffffff',
@@ -1897,14 +1899,18 @@ export default function Galpao3D({
       {/* Camada do dashboard. pointer-events-none mantém o mouse livre
           para orbitar o galpão; os cards reativam os eventos. */}
       <div className="pointer-events-none absolute inset-0 z-10 flex flex-col">
-        <header className="pointer-events-auto flex min-h-[58px] flex-wrap items-center justify-between gap-3 border-b border-[#26344d] bg-[#0c1424]/95 px-4 py-2 shadow-lg backdrop-blur-md">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-blue-400/30 bg-blue-500/15 text-blue-300">▦</span>
-            <div>
-              <p className="text-xs font-bold tracking-[0.16em] text-slate-100">GALPÃO 3D</p>
-              <p className="text-[10px] text-slate-400">Visão geral do estoque</p>
-            </div>
-          </div>
+        <header className="pointer-events-auto flex min-h-[58px] flex-wrap items-center justify-between gap-3 border-b border-black bg-black px-4 py-2 shadow-lg backdrop-blur-md">
+          <div>
+  <p
+    className="text-[26px] uppercase leading-none tracking-[0.04em] text-slate-100 "
+    style={{ fontFamily: "'Anton', sans-serif" }}
+  >
+    PROTECTA
+  </p>
+  <p className="text-[10px] uppercase tracking-[0.3em] text-slate-200">
+    Proteção a toda Prova
+  </p>
+</div>
 
           <div className="flex min-w-[260px] flex-1 max-w-[400px] items-center gap-2 rounded-lg border border-[#31415c] bg-[#141f33] px-2 py-1.5">
             {/* Alternador entre filtrar por item ou por grupo de item (citg) */}
@@ -1915,17 +1921,17 @@ export default function Galpao3D({
                   type="button"
                   onClick={() => setModoBusca(modo)}
                   aria-pressed={modoBusca === modo}
-                  className={`px-2 py-0.5 text-[10px] font-semibold transition ${
+                  className={`px-2 py-0.5 text-[15px] font-semibold transition ${
                     modoBusca === modo
                       ? 'bg-blue-500/30 text-white'
-                      : 'text-slate-400 hover:bg-white/5'
+                      : 'text-slate-300 hover:bg-white/5'
                   }`}
                 >
                   {modo === 'item' ? 'Item' : 'Grupo'}
                 </button>
               ))}
             </div>
-            <span className="text-slate-400">⌕</span>
+            <span className="text-slate-100">⌕</span>
             <input
               type="search"
               value={codigoBusca}
@@ -1940,10 +1946,10 @@ export default function Galpao3D({
                   ? 'Pesquisar grupo de item'
                   : 'Pesquisar código do item'
               }
-              className="w-full min-w-0 bg-transparent text-xs text-white outline-none placeholder:text-slate-500"
+              className="w-full min-w-0 bg-transparent text-15px text-white outline-none placeholder:text-slate-100"
             />
             {resultadoBusca && (
-              <span className="shrink-0 text-[10px] text-slate-400">
+              <span className="shrink-0 text-[8px] text-slate-400">
                 {resultadoBusca.total} un. · {resultadoBusca.no3d} no 3D
               </span>
             )}
@@ -1967,20 +1973,20 @@ export default function Galpao3D({
               { label: 'SEM ENDEREÇO', value: numero(indicadores.semMapeamento), color: indicadores.semMapeamento ? 'text-amber-300' : 'text-emerald-400' },
             ].map((card) => (
               <div key={card.label} className="min-w-[112px] rounded-lg border border-[#263650] bg-[#141f33]/95 px-3 py-1.5">
-                <p className="text-[8px] font-semibold tracking-wider text-slate-400">{card.label}</p>
+                <p className="text-[10px] font-semibold tracking-wider text-slate-300">{card.label}</p>
                 <p className={`mt-0.5 text-lg font-bold tabular-nums ${card.color}`}>{card.value}</p>
               </div>
             ))}
           </div>
           <div className="flex items-center gap-2">
-            <div className="rounded-md border border-[#31415c] bg-[#17243a] px-3 py-1.5 text-[10px] text-slate-300">
+            <div className="rounded-md border border-[#31415c] bg-[#17243a] px-3 py-1.5 text-[15px] text-slate-300">
               Atualização automática · 30s
             </div>
             <button
               type="button"
               onClick={() => setGirando((atual) => !atual)}
               aria-pressed={!girando}
-              className="rounded-md border border-[#31415c] bg-[#17243a] px-3 py-1.5 text-[10px] font-semibold text-slate-200 transition hover:bg-[#1f3150]"
+              className="rounded-md border border-[#31415c] bg-[#17243a] px-3 py-1.5 text-[15px] font-semibold text-slate-200 transition hover:bg-[#1f3150]"
             >
               {girando ? '⏸ Parar rotação' : '▶ Retomar rotação'}
             </button>
@@ -1993,7 +1999,7 @@ export default function Galpao3D({
             aria-label="Navegação entre armazéns"
             className="pointer-events-auto flex items-center gap-2 overflow-x-auto border-b border-[#26344d] bg-[#0c1424]/90 px-4 py-1.5 backdrop-blur-md"
           >
-            <span className="shrink-0 text-[9px] font-bold tracking-[0.15em] text-slate-400">
+            <span className="shrink-0 text-[15px] font-bold tracking-[0.15em] text-slate-100">
               ARMAZÉM
             </span>
             {armazens.map((armazem) => {
@@ -2011,7 +2017,7 @@ export default function Galpao3D({
                   }`}
                 >
                   {armazem.codigo}
-                  <span className="rounded bg-black/25 px-1.5 py-0.5 text-[9px] font-bold tabular-nums text-slate-300">
+                  <span className="rounded bg-black/25 px-1.5 py-0.5 text-[15px] font-bold tabular-nums text-slate-300">
                     {numero(armazem.total)}
                   </span>
                 </button>
@@ -2023,7 +2029,7 @@ export default function Galpao3D({
         <div className="flex min-h-0 flex-1 justify-between gap-3 p-3">
           <aside className="pointer-events-auto hidden w-[205px] shrink-0 flex-col gap-3 overflow-y-auto lg:flex">
             <section className="rounded-xl border border-[#263650] bg-[#111c2e]/95 p-3 shadow-xl backdrop-blur-md">
-              <h2 className="text-[9px] font-bold tracking-[0.15em] text-slate-400">UNIDADES POR ARMAZÉM</h2>
+              <h2 className="text-[13px] font-bold tracking-[0.15em] text-slate-100">UNIDADES POR ARMAZÉM</h2>
               <div className="mt-3 space-y-3">
                 {listaArmazens.length ? listaArmazens.slice(0, 6).map((grupo, index) => {
                   const percentual = totalGeralArmazens
@@ -2056,15 +2062,15 @@ export default function Galpao3D({
 
             <section className="rounded-xl border border-[#263650] bg-[#111c2e]/95 p-3 shadow-xl backdrop-blur-md">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[9px] font-bold tracking-[0.15em] text-slate-400">OCUPAÇÃO POR PRATELEIRA</h2>
-                <span className="text-[9px] font-bold text-blue-300">{indicadores.percentualOcupacao}%</span>
+                <h2 className="text-[13px] font-bold tracking-[0.15em] text-slate-100">OCUPAÇÃO POR PRATELEIRA</h2>
+                <span className="text-[15px] font-bold text-blue-100">{indicadores.percentualOcupacao}%</span>
               </div>
-              <div className="mt-2 flex items-center justify-between text-[9px]">
-                <span className="text-slate-400">Posições ocupadas</span>
-                <strong className="text-slate-100">{numero(indicadores.posicoesOcupadas)} / {numero(indicadores.capacidadeTotal)}</strong>
+              <div className="mt-2 flex items-center justify-between text-[12px]">
+                <span className="text-slate-100">Posições ocupadas</span>
+                <strong className="text-slate-50">{numero(indicadores.posicoesOcupadas)} / {numero(indicadores.capacidadeTotal)}</strong>
               </div>
               <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-700/70">
-                <div className="h-full rounded-full bg-emerald-400" style={{ width: `${indicadores.percentualOcupacao}%` }} />
+                <div className="h-full rounded-full bg-red-500" style={{ width: `${indicadores.percentualOcupacao}%` }} />
               </div>
               <div className="mt-3 max-h-52 space-y-2 overflow-y-auto pr-1">
                 {indicadores.ocupacaoPorPrateleira.length ? indicadores.ocupacaoPorPrateleira.map((prateleira) => (
@@ -2077,7 +2083,7 @@ export default function Galpao3D({
                       foco?.nome === prateleira.nome ? 'bg-blue-500/15 ring-1 ring-blue-400/60' : ''
                     }`}
                   >
-                    <div className="mb-1 flex items-center justify-between gap-2 text-[9px]">
+                    <div className="mb-1 flex items-center justify-between gap-2 text-[12px]">
                       <span className="truncate text-slate-300">{prateleira.nome}</span>
                       <span className="shrink-0 text-slate-300">{prateleira.ocupadas}/{prateleira.capacidade}</span>
                     </div>
@@ -2096,22 +2102,22 @@ export default function Galpao3D({
             </section>
 
             <section className="rounded-xl border border-[#263650] bg-[#111c2e]/95 p-3 shadow-xl backdrop-blur-md">
-              <h2 className="text-[9px] font-bold tracking-[0.15em] text-slate-400">RESUMO DO ESTOQUE</h2>
+              <h2 className="text-[15px] font-bold tracking-[0.15em] text-slate-100">RESUMO DO ESTOQUE</h2>
               <div className="mt-3 space-y-2">
                 <div className="flex items-center justify-between text-[12px]">
-                  <span className="text-slate-400">Itens distintos</span>
+                  <span className="text-slate-100">Itens distintos</span>
                   <strong>{numero(indicadores.totalItens)}</strong>
                 </div>
                 <div className="flex items-center justify-between text-[12px]">
-                  <span className="text-slate-400">Grupos de item</span>
+                  <span className="text-slate-100">Grupos de item</span>
                   <strong>{numero(gruposItem.length)}</strong>
                 </div>
                 <div className="flex items-center justify-between text-[12px]">
-                  <span className="text-slate-400">Armazéns identificados</span>
+                  <span className="text-slate-100">Armazéns identificados</span>
                   <strong>{listaArmazens.length}</strong>
                 </div>
                 <div className="flex items-center justify-between text-[12px]">
-                  <span className="text-slate-400">Locais Identificados</span>
+                  <span className="text-slate-100">Locais Identificados</span>
                   <strong>{indicadores.capacidadeTotal}</strong>
                 </div>
               </div>
@@ -2121,7 +2127,7 @@ export default function Galpao3D({
 
           <aside className="pointer-events-auto hidden w-[215px] shrink-0 flex-col gap-3 overflow-y-auto lg:flex">
             <section className="rounded-xl border border-[#263650] bg-[#111c2e]/95 p-3 shadow-xl backdrop-blur-md">
-              <h2 className="text-[9px] font-bold tracking-[0.15em] text-slate-400">MAPEAMENTO DO ESTOQUE</h2>
+              <h2 className="text-[13px] font-bold tracking-[0.15em] text-slate-100">MAPEAMENTO DO ESTOQUE</h2>
               <div className="mt-3 flex items-center gap-3">
                 <div className="relative flex h-[88px] w-[88px] shrink-0 items-center justify-center rounded-full" style={{ background: `conic-gradient(#10b981 ${percentualMapeado}%, #334155 0)` }}>
                   <div className="flex h-[66px] w-[66px] flex-col items-center justify-center rounded-full bg-[#111c2e]">
@@ -2129,26 +2135,31 @@ export default function Galpao3D({
                     <span className="text-[8px] text-slate-500">mapeado</span>
                   </div>
                 </div>
-                <div className="min-w-0 space-y-2 text-[10px]">
-                  <div><p className="text-slate-400">Com posição 3D</p><strong className="text-emerald-400">{numero(indicadores.mapeadas)}</strong></div>
-                  <div><p className="text-slate-400">Sem posição 3D</p><strong className="text-amber-300">{numero(indicadores.semMapeamento)}</strong></div>
+                <div className="min-w-0 space-y-2 text-[12px]">
+                  <div><p className="text-slate-200">Com Endereço</p><strong className="text-emerald-400">{numero(indicadores.mapeadas)}</strong></div>
+                  <div><p className="text-slate-">Sem Endereço</p><strong className="text-amber-300">{numero(indicadores.semMapeamento)}</strong></div>
                 </div>
               </div>
-              <p className="mt-3 text-[9px] leading-relaxed text-slate-500">Este indicador mostra o mapeamento 3D. A ocupação física das posições é calculada no painel lateral esquerdo, por prateleira.</p>
+              <p className="mt-3 text-[9px] leading-relaxed text-slate-500"></p>
             </section>
 
             <section className="rounded-xl border border-[#263650] bg-[#111c2e]/95 p-3 shadow-xl backdrop-blur-md">
-              <h2 className="text-[9px] font-bold tracking-[0.15em] text-slate-400">ATENÇÃO</h2>
+              <h2 className="text-[15px] font-bold tracking-[0.15em] text-slate-100">ATENÇÃO</h2>
               <div className="mt-3 space-y-3">
                 <div className="flex gap-2">
-                  <span className="mt-0.5 text-amber-400">●</span>
-                  <div><p className="text-[10px] font-medium text-slate-200">Unidades sem posição 3D</p><p className="text-[9px] text-slate-500">{numero(indicadores.semMapeamento)} unidade(s) precisam de associação a uma posição.</p></div>
+                  <span className="mt-0.5 text-amber-500">●</span>
+                  <div><p className="text-[15px] font-medium text-slate-200">Unidades sem posição 3D</p><p className="text-[14px] text-slate-100">{numero(indicadores.semMapeamento)} unidade(s) precisam de associação a uma posição.</p></div>
                 </div>
                 <div className="flex gap-2">
-                  <span className="mt-0.5 text-blue-400">●</span>
-                  <div><p className="text-[10px] font-medium text-slate-200">Dados sincronizados</p><p className="text-[9px] text-slate-500">Consulta atualizada automaticamente a cada 30 segundos.</p></div>
-                </div>
-              </div>
+                   <span className={`mt-0.5 ${itensAbaixoMinimo.size ? 'text-orange-500' : 'text-emerald-400'}`}>●</span>      
+                      <p className="text-[15px] font-medium text-slate-200">Itens abaixo do estoque mínimo</p>
+                   <p className="text-[14px] text-slate-100">
+                    {itensAbaixoMinimo.size
+                           ? `${numero(itensAbaixoMinimo.size)} item(ns) estão abaixo do estoque mínimo.`
+                  :  'Nenhum item abaixo do mínimo neste armazém.'}
+                       </p>
+                       </div>
+                   </div>
             </section>
           </aside>
         </div>
@@ -2163,7 +2174,7 @@ export default function Galpao3D({
             />
             <div className="flex items-start justify-between gap-2 px-4 pt-3">
               <div>
-                <p className="text-[9px] font-bold tracking-[0.18em] text-slate-400">
+                <p className="text-[11px] font-bold tracking-[0.18em] text-slate-400">
                   DETALHES DA LOCALIZAÇÃO
                 </p>
                 <p className="mt-1 text-lg font-extrabold leading-tight text-white">
@@ -2185,7 +2196,7 @@ export default function Galpao3D({
               {caixaSelecionada.partes.map((parte, indice) => (
                 <span
                   key={`${parte}-${indice}`}
-                  className="rounded-full border border-blue-500/40 bg-blue-500/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-blue-200"
+                  className="rounded-full border border-blue-500/40 bg-blue-500/15 px-2 py-0.5 text-[15px] font-bold tracking-wide text-blue-200"
                 >
                   {parte}
                 </span>
@@ -2195,7 +2206,7 @@ export default function Galpao3D({
             <div className="mt-3 space-y-3 px-4 pb-4">
               {/* Código(s) do item */}
               <div>
-                <p className="text-[9px] font-bold tracking-[0.15em] text-slate-400">
+                <p className="text-[12px] font-bold tracking-[0.15em] text-slate-400">
                   CÓDIGO DO ITEM
                 </p>
                 <p className="mt-1 text-sm font-semibold text-slate-100">
@@ -2207,7 +2218,7 @@ export default function Galpao3D({
 
               {/* Grupo(s) de item (citg) com a cor correspondente */}
               <div>
-                <p className="text-[9px] font-bold tracking-[0.15em] text-slate-400">
+                <p className="text-[12px] font-bold tracking-[0.15em] text-slate-400">
                   GRUPO DE ITEM
                 </p>
                 {caixaSelecionada.grupos.length ? (
@@ -2232,10 +2243,10 @@ export default function Galpao3D({
 
               {/* Local cadastrado no ERP (loca) */}
               <div>
-                <p className="text-[9px] font-bold tracking-[0.15em] text-slate-400">
+                <p className="text-[12px] font-bold tracking-[0.15em] text-slate-400">
                   LOCAL (ERP)
                 </p>
-                <p className="mt-1 text-xs font-medium text-amber-300">
+                <p className="mt-1 text-12xp font-bold text-amber-300">
                   {caixaSelecionada.locais.length
                     ? caixaSelecionada.locais.join(' · ')
                     : 'Local não informado'}
@@ -2250,17 +2261,17 @@ export default function Galpao3D({
                 <p className="mt-0.5 text-3xl font-extrabold tabular-nums text-white">
                   {numero(caixaSelecionada.quantidade)}
                 </p>
-                <p className="text-[9px] text-slate-500">
+                <p className="text-[12px] text-slate-500">
                   {caixaSelecionada.semPosicao
                     ? 'caixa sem posição no ERP'
-                    : 'nesta posição'}
+                    : ''}
                 </p>
               </div>
             </div>
           </div>
         )}
 
-        <footer className="pointer-events-auto flex min-h-8 items-center justify-center border-t border-[#26344d] bg-[#0c1424]/90 px-3 text-[9px] text-slate-500 backdrop-blur-md">
+        <footer className="pointer-events-auto flex min-h-8 items-center justify-center border-t border-[#26344d] bg-[#0c1424]/90 px-3 text-[9px] text-slate-100 backdrop-blur-md">
           <span className="mr-2 inline-block h-2 w-2 rounded-full bg-emerald-400" />
           Galpão 3D · Dados provenientes do Infor LN / SQL Server
         </footer>
