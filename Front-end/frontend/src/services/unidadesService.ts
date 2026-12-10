@@ -1,3 +1,5 @@
+import { apiFetch } from './api';
+
 const API = 'http://localhost:3001/api';
 // api do backend (roda no node.js)
 
@@ -38,7 +40,7 @@ export interface EstoqueMinimo {
 
 // Lista de armazéns para os botões de navegação: [{ codigo, total }]
 export async function buscarArmazens(): Promise<Armazem[]> {
-  const resposta = await fetch(`${API}/armazens`, { cache: 'no-store' });
+  const resposta = await apiFetch('/armazens');
 
   if (!resposta.ok) {
     throw new Error('Erro ao consultar armazéns');
@@ -54,10 +56,10 @@ export async function buscarUnidades(
   armazem?: string | null
 ): Promise<Unidade[]> {
   const url = armazem
-    ? `${API}/unidades?armazem=${encodeURIComponent(armazem)}`
-    : `${API}/unidades`;
+    ? `/unidades?armazem=${encodeURIComponent(armazem)}`
+    : '/unidades';
 
-  const resposta = await fetch(url, { cache: 'no-store' });
+  const resposta = await apiFetch(url);
 
   if (!resposta.ok) {
     throw new Error('Erro ao consultar unidades');

@@ -1,0 +1,24 @@
+{
+  "estoque": [
+    {"huid":"0000195595","loca":"ARMAZ","item":"TCCEDROPTO0001","qhnd":110,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C300","sfst":0},
+    {"huid":"0000195597","loca":"ARMAZ","item":"TCCEDROPTO0001","qhnd":109.88,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C300","sfst":0},
+    {"huid":"0000195608","loca":"ARMAZ","item":"TCNPPTO194007","qhnd":37.032,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C300","sfst":0},
+    {"huid":"0000195609","loca":"ARMAZ","item":"TCNPPTO194007","qhnd":37.032,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C300","sfst":0},
+    {"huid":"0000195610","loca":"ARMAZ","item":"TCNPPTO194007","qhnd":37.032,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C300","sfst":0},
+    {"huid":"0000195611","loca":"ARMAZ","item":"TCNPPTO194007","qhnd":37.032,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C300","sfst":0},
+    {"huid":"0000195612","loca":"ARMAZ","item":"TCNPPTO194007","qhnd":37.032,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C300","sfst":0},
+    {"huid":"0000195613","loca":"ARMAZ","item":"TCNPPTO194007","qhnd":37.032,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C300","sfst":0},
+    {"huid":"0000195614","loca":"ARMAZ","item":"TCNPPTO194007","qhnd":37.032,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C300","sfst":0},
+    {"huid":"0000195615","loca":"ARMAZ","item":"TCNPPTO194007","qhnd":37.032,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C300","sfst":0},
+    {"huid":"0000195616","loca":"ARMAZ","item":"TCNPPTO194007","qhnd":37.032,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C300","sfst":0},
+    {"huid":"0000195617","loca":"ARMAZ","item":"TCSMTCAZM7586ITM","qhnd":56.4,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C301","sfst":0},
+    {"huid":"0000195618","loca":"ARMAZ","item":"TCSMTCAZM7586ITM","qhnd":53.6,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C301","sfst":0},
+    {"huid":"0000195619","loca":"ARMAZ","item":"TCSMTCAZM7586ITM","qhnd":49.7,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C301","sfst":0},
+    {"huid":"0000195620","loca":"ARMAZ","item":"TCSMTCAZM7586ITM","qhnd":51.2,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C301","sfst":0},
+    {"huid":"0000195621","loca":"ARMAZ","item":"TCSMTCAZM7586ITM","qhnd":53.8,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C301","sfst":0},
+    {"huid":"0000195622","loca":"ARMAZ","item":"TCSMTCAZM7586ITM","qhnd":51.2,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C301","sfst":0},
+    {"huid":"0000195623","loca":"ARMAZ","item":"TCSMTCAZM7586ITM","qhnd":51.5,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C301","sfst":0},
+    {"huid":"0000195624","loca":"ARMAZ","item":"TCSMTCAZM7586ITM","qhnd":47.7,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C301","sfst":0},
+    {"huid":"0000195625","loca":"ARMAZ","item":"TCSMTCAZM7586ITM","qhnd":53.9,"unit":"m","cwar":"ALMOX","clot":null,"hust":9,"cdf_nivl":0,"cdf_prat":0,"cdf_psca":0,"citg":"07C301","sfst":0}
+  ]
+}
