@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import Galpao3D from '../components/Galpao3D';
 import PainelAnalitico from '../components/PainelAnalitico';
+import { apiFetch } from '../services/api';
 import {
   Armazem,
   buscarArmazens,
@@ -18,6 +20,27 @@ export default function Home() {
   const [armazemAtual, setArmazemAtual] = useState<string | null>(null);
   // Visão atual: 3D (padrão) ou tela analítica (tabela).
   const [visao, setVisao] = useState<Visao>('3d');
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  // Pergunta ao backend se quem está logado é admin, para mostrar
+  // (ou não) o atalho para a tela de cadastro de usuários.
+  useEffect(() => {
+    let ativo = true;
+
+    (async () => {
+      try {
+        const resposta = await apiFetch('/admin/me');
+        const dados = await resposta.json();
+        if (ativo) setIsAdmin(Boolean(dados.isAdmin));
+      } catch {
+        if (ativo) setIsAdmin(false);
+      }
+    })();
+
+    return () => {
+      ativo = false;
+    };
+  }, []);
 
   // Lista de armazéns (botões de navegação), atualizada a cada 30 s.
   useEffect(() => {
@@ -97,6 +120,7 @@ export default function Home() {
       ) : (
         <PainelAnalitico unidades={unidades} />
       )}
+
 
       {/* Alternador flutuante entre a visão 3D e a analítica */}
       <div className="fixed bottom-6 right-6 z-50 flex overflow-hidden rounded-full border border-[#31415c] bg-[#0c1424]/95 shadow-2xl backdrop-blur-md">

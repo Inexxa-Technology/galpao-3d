@@ -5,6 +5,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, Html } from '@react-three/drei';
 import { Vector3, type Group, type MeshStandardMaterial } from 'three';
 import type { Unidade } from '../services/unidadesService';
+import { apiFetch } from '../services/api';
 
 interface PrateleiraConfig {
   nome: string;
@@ -1622,7 +1623,7 @@ export default function Galpao3D({
         const url = armazemAtual
           ? `/api/prateleiras?armazem=${encodeURIComponent(armazemAtual)}`
           : '/api/prateleiras';
-        const resposta = await fetch(url, { cache: 'no-store' });
+        const resposta = await apiFetch(url.replace('/api', ''));
 
         if (!resposta.ok) {
           throw new Error(
@@ -1988,7 +1989,7 @@ export default function Galpao3D({
               aria-pressed={!girando}
               className="rounded-md border border-[#31415c] bg-[#17243a] px-3 py-1.5 text-[15px] font-semibold text-slate-200 transition hover:bg-[#1f3150]"
             >
-              {girando ? '⏸ Parar rotação' : '▶ Retomar rotação'}
+              {girando ? '⏸ Parar rotação' : ' Retomar rotação'}
             </button>
           </div>
         </header>
