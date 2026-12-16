@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import localFont from 'next/font/local';
 import Galpao3D from '../components/Galpao3D';
+import estilos from '../components/Galpao3D.module.css';
 import PainelAnalitico from '../components/PainelAnalitico';
 import { apiFetch } from '../services/api';
 import {
@@ -12,7 +13,19 @@ import {
   Unidade,
 } from '../services/unidadesService';
 
+// Hanken Grotesk servida pelo próprio projeto: não depende de internet.
+const fonte = localFont({
+  src: '../components/fontes/HankenGrotesk.woff2',
+  weight: '100 900',
+  display: 'swap',
+});
+
 type Visao = '3d' | 'analitico';
+
+const VISOES: [Visao, string][] = [
+  ['3d', 'Galpão 3D'],
+  ['analitico', 'Analítico'],
+];
 
 export default function Home() {
   const [unidades, setUnidades] = useState<Unidade[]>([]);
@@ -108,41 +121,42 @@ export default function Home() {
     };
   }, [armazemAtual]);
 
-  return (
-    <main className="relative h-screen w-screen overflow-hidden bg-[#0a0f1a]">
-      {visao === '3d' ? (
-        <Galpao3D
-          unidades={unidades}
-          armazens={armazens}
-          armazemAtual={armazemAtual}
-          onSelecionarArmazem={setArmazemAtual}
-        />
-      ) : (
+  const alternador = (
+    <div className={estilos.segmentos}>
+      {VISOES.map(([codigo, rotulo]) => (
+        <button
+          key={codigo}
+          type="button"
+          onClick={() => setVisao(codigo)}
+          aria-pressed={visao === codigo}
+        >
+          {rotulo}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (visao === 'analitico') {
+    // O fundo escuro fica até o PainelAnalitico também ser redesenhado.
+    return (
+      <main className="relative h-screen w-screen overflow-hidden bg-[#0a0f1a]">
         <PainelAnalitico unidades={unidades} />
-      )}
+        <div className={`${fonte.className} ${estilos.flutuante}`}>
+          {alternador}
+        </div>
+      </main>
+    );
+  }
 
-
-      {/* Alternador flutuante entre a visão 3D e a analítica */}
-      <div className="fixed bottom-6 right-6 z-50 flex overflow-hidden rounded-full border border-[#31415c] bg-[#0c1424]/95 shadow-2xl backdrop-blur-md">
-        {(
-          [
-            ['3d', '🧊 3D'],
-            ['analitico', ' Analítico'],
-          ] as [Visao, string][]
-        ).map(([v, label]) => (
-          <button
-            key={v}
-            type="button"
-            onClick={() => setVisao(v)}
-            aria-pressed={visao === v}
-            className={`px-8 py-4 text-base font-bold transition ${
-              visao === v ? 'bg-blue-500/30 text-white' : 'text-slate-300 hover:bg-white/5'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-    </main>
+  return (
+    <div className={fonte.className}>
+      <Galpao3D
+        unidades={unidades}
+        armazens={armazens}
+        armazemAtual={armazemAtual}
+        onSelecionarArmazem={setArmazemAtual}
+        navegacao={alternador}
+      />
+    </div>
   );
 }
