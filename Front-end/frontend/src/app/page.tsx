@@ -137,14 +137,10 @@ export default function Home() {
   );
 
   if (visao === 'analitico') {
-    // O fundo escuro fica até o PainelAnalitico também ser redesenhado.
     return (
-      <main className="relative h-screen w-screen overflow-hidden bg-[#0a0f1a]">
-        <PainelAnalitico unidades={unidades} />
-        <div className={`${fonte.className} ${estilos.flutuante}`}>
-          {alternador}
-        </div>
-      </main>
+      <div className={fonte.className}>
+        <PainelAnalitico unidades={unidades} navegacao={alternador} />
+      </div>
     );
   }
 

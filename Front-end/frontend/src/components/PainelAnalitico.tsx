@@ -1,7 +1,9 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { Unidade } from '../services/unidadesService';
+import base from './Galpao3D.module.css';
+import estilos from './PainelAnalitico.module.css';
 
 type Aba = 'lista' | 'estoque';
 
@@ -58,7 +60,7 @@ const COLUNAS: Coluna[] = [
   { chave: 'armazem', titulo: 'Armazém', tipo: 'texto', valor: (l) => l.armazem },
   { chave: 'item', titulo: 'Item', tipo: 'texto', valor: (l) => l.item },
   { chave: 'grupo', titulo: 'Grupo', tipo: 'texto', valor: (l) => l.grupo },
-  { chave: 'quantidade', titulo: 'Qtd', tipo: 'num', valor: (l) => l.quantidade, classe: 'text-right tabular-nums' },
+  { chave: 'quantidade', titulo: 'Qtd', tipo: 'num', valor: (l) => l.quantidade, classe: estilos.num },
   { chave: 'unidade', titulo: 'Un.', tipo: 'texto', valor: (l) => l.unidade },
   { chave: 'local', titulo: 'Local', tipo: 'texto', valor: (l) => l.local },
   { chave: 'endereco', titulo: 'Endereço', tipo: 'texto', valor: (l) => enderecoTexto(l) },
@@ -66,7 +68,14 @@ const COLUNAS: Coluna[] = [
   { chave: 'pai', titulo: 'Und. Pai', tipo: 'texto', valor: (l) => l.pai },
 ];
 
-export default function PainelAnalitico({ unidades }: { unidades: Unidade[] }) {
+export default function PainelAnalitico({
+  unidades,
+  navegacao,
+}: {
+  unidades: Unidade[];
+  // Conteúdo do centro do cabeçalho (alternador 3D / Analítico).
+  navegacao?: ReactNode;
+}) {
   const [aba, setAba] = useState<Aba>('lista');
 
   // Uma linha por unidade de gestão (HUID). Se o HUID se repetir na view,
@@ -101,41 +110,38 @@ export default function PainelAnalitico({ unidades }: { unidades: Unidade[] }) {
   }, [linhas]);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0a0f1a] text-white">
-      {/* Cabeçalho + abas */}
-      <header className="flex flex-wrap items-center gap-3 border-b border-[#26344d] bg-[#0c1424]/95 px-4 py-2.5">
-        <div>
-          <p className="text-xs font-bold tracking-[0.16em] text-slate-100">GALPÃO 3D · ANALÍTICO</p>
-          
+    <main className={`${base.tela} ${estilos.pagina}`}>
+      <header className={base.cabecalho}>
+        <div className={base.marca}>
+          <strong>PROTECTA</strong>
+          <span>Proteção a toda Prova</span>
         </div>
-        <div className="ml-2 flex overflow-hidden rounded-lg border border-[#31415c]">
+        <div>{navegacao}</div>
+      </header>
+
+      {/* Título + abas */}
+      <div className={estilos.topo}>
+        <h1>Analítico</h1>
+        <div className={base.segmentos}>
           {([['lista', 'Lista de unidades'], ['estoque', 'Estoque mínimo']] as [Aba, string][]).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setAba(id)}
-              aria-pressed={aba === id}
-              className={`px-3 py-1.5 text-[15px] font-semibold transition ${
-                aba === id ? 'bg-blue-500/30 text-white' : 'text-slate-300 hover:bg-white/5'
-              }`}
-            >
+            <button key={id} type="button" onClick={() => setAba(id)} aria-pressed={aba === id}>
               {label}
             </button>
           ))}
         </div>
-      </header>
+      </div>
 
-      <div className="min-h-0 flex-1 overflow-hidden px-3 pb-20 pt-3">
+      <div className={estilos.conteudo}>
         {aba === 'lista' ? (
           <AbaLista linhas={linhas} armazens={armazensDisponiveis} />
         ) : (
           <AbaEstoque linhas={linhas} armazens={armazensDisponiveis} />
         )}
       </div>
-    </div>
+    </main>
   );
 }
- 
+
 function AbaLista({ linhas, armazens }: { linhas: Linha[]; armazens: string[] }) {
   const [busca, setBusca] = useState('');
   const [armazem, setArmazem] = useState('');
@@ -180,45 +186,52 @@ function AbaLista({ linhas, armazens }: { linhas: Linha[]; armazens: string[] })
   };
 
   return (
-    <div className="flex h-full flex-col gap-3">
+    <div className={estilos.aba}>
       {/* Barra de filtros */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={estilos.filtros}>
         <input
           type="search"
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
           placeholder="Buscar por item, HUID, grupo, local, lote..."
-          className="min-w-[240px] flex-1 rounded-lg border border-[#31415c] bg-[#141f33] px-3 py-2 text-15px text-white outline-none placeholder:text-slate-500"
+          className={estilos.busca}
+          aria-label="Buscar unidades"
         />
         <select
           value={armazem}
           onChange={(e) => setArmazem(e.target.value)}
-          className="rounded-lg border border-[#31415c] bg-[#141f33] px-3 py-2 text-xs text-white outline-none"
+          className={estilos.seletor}
+          aria-label="Filtrar por armazém"
         >
           <option value="">Todos os armazéns</option>
           {armazens.map((a) => (
             <option key={a} value={a}>{a}</option>
           ))}
         </select>
-        <span className="text-[11px] text-slate-400">
+        <span className={estilos.contagem}>
           {numeroBR(filtradas.length)} unidades · {numeroBR(itensDistintos)} itens
         </span>
       </div>
 
       {/* Tabela */}
-      <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-[#263650]">
-        <table className="w-full border-collapse text-[15px]">
-          <thead className="sticky top-0 z-10 bg-[#111c2e]">
+      <div className={estilos.tabela}>
+        <table>
+          <thead>
             <tr>
               {COLUNAS.map((c) => (
                 <th
                   key={c.chave}
                   onClick={() => alternarOrdenacao(c.chave)}
-                  className="cursor-pointer select-none whitespace-nowrap border-b border-[#263650] px-3 py-2 text-left font-bold tracking-wide text-slate-400 hover:text-white"
+                  className={`${estilos.ordenavel} ${c.classe ?? ''}`}
+                  aria-sort={
+                    ordenarPor === c.chave
+                      ? ordem === 'asc' ? 'ascending' : 'descending'
+                      : undefined
+                  }
                 >
                   {c.titulo}
                   {ordenarPor === c.chave && (
-                    <span className="ml-1 text-blue-300">{ordem === 'asc' ? '▲' : '▼'}</span>
+                    <span className={estilos.seta}>{ordem === 'asc' ? '▲' : '▼'}</span>
                   )}
                 </th>
               ))}
@@ -226,9 +239,9 @@ function AbaLista({ linhas, armazens }: { linhas: Linha[]; armazens: string[] })
           </thead>
           <tbody>
             {visiveis.map((l, i) => (
-              <tr key={`${l.huid}-${i}`} className="border-b border-[#1a2740] hover:bg-white/5">
+              <tr key={`${l.huid}-${i}`}>
                 {COLUNAS.map((c) => (
-                  <td key={c.chave} className={`whitespace-nowrap px-3 py-1.5 text-slate-200 ${c.classe ?? ''}`}>
+                  <td key={c.chave} className={c.classe}>
                     {c.tipo === 'num' ? numeroBR(c.valor(l) as number) : c.valor(l) || '—'}
                   </td>
                 ))}
@@ -236,18 +249,17 @@ function AbaLista({ linhas, armazens }: { linhas: Linha[]; armazens: string[] })
             ))}
             {!visiveis.length && (
               <tr>
-                <td colSpan={COLUNAS.length} className="px-3 py-8 text-center text-slate-500">
+                <td colSpan={COLUNAS.length} className={estilos.vazio}>
                   Nenhuma unidade encontrada com os filtros atuais.
                 </td>
               </tr>
             )}
           </tbody>
         </table>
-        <div className="h-10" />
       </div>
 
       {filtradas.length > LIMITE_LINHAS && (
-        <p className="text-center text-[15px] text-slate-100">
+        <p className={estilos.limite}>
           Mostrando {numeroBR(LIMITE_LINHAS)} de {numeroBR(filtradas.length)} linhas. Refine a busca ou o armazém.
         </p>
       )}
@@ -301,61 +313,53 @@ function AbaEstoque({ linhas, armazens }: { linhas: Linha[]; armazens: string[] 
 
   if (!comparacao.length) {
     return (
-      <div className="flex h-full items-center justify-center">
-        <div className="max-w-md rounded-2xl border border-[#263650] bg-[#111c2e]/95 p-6 text-center">
-          <p className="text-2xl">📦</p>
-          <p className="mt-2 text-sm font-semibold text-slate-100">Sem estoque mínimo</p>
-          <p className="mt-2 text-xs leading-relaxed text-slate-400">
-            
-          </p>
-        </div>
+      <div className={estilos.semDados}>
+        <p>Sem estoque mínimo</p>
       </div>
     );
   }
 
   return (
-    <div className="flex h-full flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className={estilos.aba}>
+      <div className={estilos.filtros}>
         <input
           type="search"
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
           placeholder="Buscar item..."
-          className="min-w-[100px] flex-1 rounded-lg border border-[#31415c] bg-[#141f33] px-4 py-2 text-xs text-[15px]  outline-none placeholder:text-slate-10"
+          className={estilos.busca}
+          aria-label="Buscar item"
         />
         <select
-
           value={armazem}
-          className="rounded-lg border border-[#31415c] bg-[#141f33] px-3 py-2 text-xs text-[15px] outline-none"
+          onChange={(e) => setArmazem(e.target.value)}
+          className={estilos.seletor}
+          aria-label="Filtrar por armazém"
         >
-          <option value="">{armazem}</option>
+          <option value="">Todos os armazéns</option>
           {armazens.map((a) => (
             <option key={a} value={a}>{a}</option>
           ))}
         </select>
-        <label className="flex items-center gap-1.5 text-[15px] text-slate-300">
+        <label className={estilos.opcao}>
           <input type="checkbox" checked={soAbaixo} onChange={(e) => setSoAbaixo(e.target.checked)} />
           Abaixo do Mínimo
         </label>
         <span
-          className={`rounded-md px-2 py-1 text-[15px] font-semibold ${
-            totalAbaixo ? 'bg-rose-500/15 text-rose-300' : 'bg-emerald-500/15 text-emerald-300'
-          }`}
+          className={`${estilos.selo} ${totalAbaixo ? estilos.ruim : estilos.bom}`}
         >
           {numeroBR(totalAbaixo)} item(ns) abaixo do mínimo
         </span>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-[#263650]">
-        <table className="w-full border-collapse text-[15px]">
-          <thead className="sticky top-0 z-10 bg-[#111c2e]">
+      <div className={estilos.tabela}>
+        <table>
+          <thead>
             <tr>
-              {['Armazém', 'Item', 'Mínimo (sfst)', 'Atual (caixas)', 'Saldo', 'Situação'].map((t, i) => (
+              {['Armazém', 'Item', 'Mínimo (sfst)', 'Atual (quantidade)', 'Saldo', 'Situação'].map((t, i) => (
                 <th
                   key={t}
-                  className={`whitespace-nowrap border-b border-[#263650] px-3 py-2 font-bold tracking-wide text-slate-400 ${
-                    i >= 2 && i <= 4 ? 'text-right' : 'text-left'
-                  }`}
+                  className={i >= 2 && i <= 4 ? estilos.num : undefined}
                 >
                   {t}
                 </th>
@@ -364,32 +368,31 @@ function AbaEstoque({ linhas, armazens }: { linhas: Linha[]; armazens: string[] 
           </thead>
           <tbody>
             {filtradas.map((c, i) => (
-              <tr key={`${c.armazem}-${c.item}-${i}`} className="border-b border-[#1a2740] hover:bg-white/5">
-                <td className="whitespace-nowrap px-3 py-1.5 text-slate-200">{c.armazem}</td>
-                <td className="whitespace-nowrap px-3 py-1.5 text-slate-200">{c.item}</td>
-                <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums text-slate-200">{numeroBR(c.minimo)}</td>
-                <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums text-slate-200">{numeroBR(c.total)}</td>
-                <td className={`whitespace-nowrap px-3 py-1.5 text-right tabular-nums font-semibold ${c.saldo < 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
+              <tr key={`${c.armazem}-${c.item}-${i}`}>
+                <td>{c.armazem}</td>
+                <td>{c.item}</td>
+                <td className={estilos.num}>{numeroBR(c.minimo)}</td>
+                <td className={estilos.num}>{numeroBR(c.total)}</td>
+                <td className={`${estilos.num} ${c.saldo < 0 ? estilos.negativo : estilos.positivo}`}>
                   {c.saldo > 0 ? '+' : ''}
                   {numeroBR(c.saldo)}
                 </td>
-                <td className="whitespace-nowrap px-3 py-1.5">
-                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${c.abaixo ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
-                    {c.abaixo ? 'ABAIXO' : 'OK'}
+                <td>
+                  <span className={`${estilos.selo} ${c.abaixo ? estilos.ruim : estilos.bom}`}>
+                    {c.abaixo ? 'Abaixo' : 'OK'}
                   </span>
                 </td>
               </tr>
             ))}
             {!filtradas.length && (
               <tr>
-                <td colSpan={6} className="px-3 py-8 text-center text-slate-500">
+                <td colSpan={6} className={estilos.vazio}>
                   Nenhum item com os filtros atuais.
                 </td>
               </tr>
             )}
           </tbody>
         </table>
-        <div className="h-10" />
       </div>
     </div>
   );

@@ -1,11 +1,19 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, Html } from '@react-three/drei';
-import { Vector3, type Group, type MeshStandardMaterial } from 'three';
+import {
+  CanvasTexture,
+  PerspectiveCamera,
+  Shape,
+  Vector3,
+  type Group,
+  type MeshStandardMaterial,
+} from 'three';
 import type { Unidade } from '../services/unidadesService';
 import { apiFetch } from '../services/api';
+import estilos from './Galpao3D.module.css';
 
 interface PrateleiraConfig {
   nome: string;
@@ -29,6 +37,8 @@ interface Galpao3DProps {
   armazens?: { codigo: string; total: number }[];
   armazemAtual?: string | null;
   onSelecionarArmazem?: (codigo: string) => void;
+  // Conteúdo do centro do cabeçalho (alternador 3D / Analítico).
+  navegacao?: ReactNode;
 }
 
 type UnidadeERP = Omit<Unidade, 'posicao'> & {
@@ -40,10 +50,10 @@ type UnidadeERP = Omit<Unidade, 'posicao'> & {
 // Por qual campo a busca do cabeçalho filtra: código do item ou grupo (citg).
 type ModoBusca = 'item' | 'grupo';
 
-const AZUL_ESTRUTURA = '#4b69a0';
-const AZUL_PRATELEIRA = '#486498';
-const METAL = '#f7f4f2';
-const AMARELO_SEGURANCA = '#212127e0';
+// Barras da prateleira em cinza; tampos, onde ficam as caixas, em azul.
+const CINZA_BARRA = '#b4bcc9';
+const AZUL_PRATELEIRA = '#16357a';
+const FUNDO = '#eef1ee';
 
 const LARGURA_VAGA = 2.000;
 const ALTURA_NIVEL = 0.950;
@@ -68,38 +78,58 @@ const OPACIDADE_APAGADA = 0.1;
 const COR_CAIXA_PADRAO = '#C9A36B';
 // Cor usada quando uma mesma posição guarda itens de grupos diferentes.
 const COR_GRUPO_MISTO = '#9aa0a6';
-// Cor de alerta (laranja vivo) para caixas de itens abaixo do estoque mínimo.
-const COR_ALERTA = '#ff2200';
+// Cor de alerta (terracota) para caixas de itens abaixo do estoque mínimo.
+const COR_ALERTA = '#c8401f';
 
-// Paleta categórica estável. Cores distinguíveis entre si e legíveis
-// sobre o fundo claro do galpão.
+// Paleta dos grupos: 36 tons pastel escolhidos para ficarem o mais diferentes possível
+// entre si. Vermelho e laranja fortes ficam só para a busca e o alerta.
 const PALETA_GRUPOS = [
-  '#4e79a7', '#f28e2b', '#59a14f', '#eb8b8c',
-  '#b07aa1', '#76b7b2', '#edc948', '#be777e',
-  '#9c6b4f', '#86bcb6', '#5b8ff9', '#d48265',
-  '#7262fd', '#2ca02c', '#c17ba0', '#8c6d31',
+  '#e8a9b4', '#9ad0cd', '#edce79', '#cd954f',
+  '#7cb270', '#b0a5f2', '#acf6bb', '#30b6bc',
+  '#f1bafe', '#7ef8fe', '#cf86b7', '#6bbaf0',
+  '#a9cf83', '#c1d0f9', '#dad0b8', '#bab387',
+  '#d18e82', '#5fc8a6', '#f5b076', '#fed2ee',
+  '#c3a5c9', '#5cd4e8', '#e4e7a5', '#7cae9c',
+  '#8d9fd7', '#b5ebfd', '#a6a751', '#f1a5d7',
+  '#b78ed5', '#76e9d4', '#86bbcc', '#f6c2c1',
+  '#c6a9a4', '#b6ddbd', '#ccae59', '#97c6f6',
 ];
-
-// precisa gerar a cor automaticamente 
 
 // Normaliza o código do grupo (citg) para uma chave estável.
 function normalizarGrupo(valor: unknown) {
   return String(valor ?? '').trim().toUpperCase();
 }
 
-// Mapeia um código de grupo para uma cor fixa da paleta, por um hash simples
-// do código: o mesmo grupo recebe sempre a mesma cor, independentemente de
-// quais grupos estão carregados no momento.
+// Cores já entregues: cada grupo guarda a sua e nenhuma se repete.
+const corPorGrupo = new Map<string, string>();
+
+// Dá uma cor a cada código de grupo. O hash do código indica a cor preferida;
+// se ela já for de outro grupo, usa a próxima livre. Só há repetição se houver
+// mais grupos do que cores na paleta.
 function corDoGrupo(codigo: string) {
   const chave = normalizarGrupo(codigo);
   if (!chave) return COR_CAIXA_PADRAO;
+
+  const existente = corPorGrupo.get(chave);
+  if (existente) return existente;
 
   let hash = 0;
   for (let i = 0; i < chave.length; i += 1) {
     hash = (hash * 31 + chave.charCodeAt(i)) >>> 0;
   }
 
-  return PALETA_GRUPOS[hash % PALETA_GRUPOS.length];
+  const emUso = new Set(corPorGrupo.values());
+  let cor = PALETA_GRUPOS[hash % PALETA_GRUPOS.length];
+  for (let i = 0; i < PALETA_GRUPOS.length; i += 1) {
+    const candidata = PALETA_GRUPOS[(hash + i) % PALETA_GRUPOS.length];
+    if (!emUso.has(candidata)) {
+      cor = candidata;
+      break;
+    }
+  }
+
+  corPorGrupo.set(chave, cor);
+  return cor;
 }
 
 // Escurece uma cor hex (#rrggbb) por um fator (0..1), para a fita da caixa.
@@ -277,6 +307,11 @@ function Prateleira({
   };
   const chaveMaterial = apagada ? 'apagada' : 'solida';
 
+  // A etiqueta entra logo depois da montagem: criada junto com a cena, a
+  // primeira <Html> do drei podia ficar vazia.
+  const [montada, setMontada] = useState(false);
+  useEffect(() => setMontada(true), []);
+
   return (
     <group position={posicaoGrupo} rotation={[0, rotacaoY, 0]}>
       {/* Pilares metálicos frontais e traseiros */}
@@ -293,8 +328,8 @@ function Prateleira({
             <boxGeometry args={[0.075, altura + 0.12, 0.075]} />
             <meshStandardMaterial
               key={chaveMaterial}
-              color={AZUL_ESTRUTURA}
-              metalness={0.8}
+              color={CINZA_BARRA}
+              metalness={0.1}
               roughness={0.3}
               {...materialApagar}
             />
@@ -320,7 +355,7 @@ function Prateleira({
               <meshStandardMaterial
                 key={chaveMaterial}
                 color={AZUL_PRATELEIRA}
-                metalness={0.72}
+                metalness={0.1}
                 roughness={0.35}
                 {...materialApagar}
               />
@@ -338,8 +373,8 @@ function Prateleira({
                 <boxGeometry args={[largura, 0.055, 0.055]} />
                 <meshStandardMaterial
                   key={chaveMaterial}
-                  color={METAL}
-                  metalness={0.78}
+                  color={CINZA_BARRA}
+                  metalness={0.1}
                   roughness={0.3}
                   {...materialApagar}
                 />
@@ -360,8 +395,8 @@ function Prateleira({
               <boxGeometry args={[largura * 0.72, 0.035, 0.035]} />
               <meshStandardMaterial
                 key={chaveMaterial}
-                color={AZUL_ESTRUTURA}
-                metalness={0.75}
+                color={CINZA_BARRA}
+                metalness={0.1}
                 roughness={0.32}
                 {...materialApagar}
               />
@@ -382,8 +417,8 @@ function Prateleira({
           <boxGeometry args={[largura + 0.08, 0.07, 0.07]} />
           <meshStandardMaterial
             key={chaveMaterial}
-            color={AZUL_ESTRUTURA}
-            metalness={0.48}
+            color={CINZA_BARRA}
+            metalness={0.1}
             roughness={0.35}
             {...materialApagar}
           />
@@ -395,49 +430,30 @@ function Prateleira({
         <boxGeometry args={[0.05, 0.5, 0.05]} />
         <meshStandardMaterial
           key={chaveMaterial}
-          color={METAL}
-          metalness={0.7}
+          color={CINZA_BARRA}
+          metalness={0.1}
           roughness={0.35}
           {...materialApagar}
         />
       </mesh>
 
-      <Html
-        position={[0, altura + 0.85, 0]}
-        center
-        distanceFactor={10}
-        zIndexRange={[40, 0]}
-        style={{
-          pointerEvents: 'none',
-          whiteSpace: 'nowrap',
-          // A etiqueta acompanha o "apagar" da prateleira.
-          opacity: apagada ? 0.25 : 1,
-          transition: 'opacity 200ms ease',
-        }}
-      >
-        <div
+      {montada && (
+        <Html
+          position={[0, altura + 0.85, 0]}
+          center
+          zIndexRange={[9, 0]}
           style={{
-            minWidth: '44px',
-            padding: '6px 14px',
-            borderRadius: '8px',
-            border: `2px solid ${METAL}`,
-            background: destaque ? METAL : 'rgba(12, 20, 36, 0.94)',
-            color: destaque ? '#0c1424' : '#ffffff',
-            boxShadow: destaque
-              ? '0 0 16px rgba(223, 143, 63, 0.75)'
-              : '0 4px 12px rgba(8, 15, 30, 0.4)',
-            fontSize: '22px',
-            fontWeight: 800,
-            letterSpacing: '0.08em',
-            lineHeight: 1,
-            textAlign: 'center',
-            transform: destaque ? 'scale(1.15)' : 'scale(1)',
-            transition: 'transform 200ms ease, background 200ms ease',
+            pointerEvents: 'none',
+            // A etiqueta acompanha o "apagar" da prateleira.
+            opacity: apagada ? 0.25 : 1,
+            transition: 'opacity 200ms ease',
           }}
         >
-          {nome}
-        </div>
-      </Html>
+          <div className={`${estilos.placa} ${destaque ? estilos.placaAtiva : ''}`}>
+            {nome}
+          </div>
+        </Html>
+      )}
     </group>
   );
 }
@@ -623,6 +639,14 @@ const NIVEL_DO_CHAO = -0.05;
 // limite sem posiçao para nao sobrecarregar, armazéms com mais de 4.000
 const LIMITE_SEM_POSICAO = 30;
 
+// <Html> criado só depois da cena montada. Criado junto com ela, o drei se
+// perde ao remover a etiqueta e dá erro quando se troca de tela.
+function HtmlAposMontar(props: ComponentProps<typeof Html>) {
+  const [montada, setMontada] = useState(false);
+  useEffect(() => setMontada(true), []);
+  return montada ? <Html {...props} /> : null;
+}
+
 function CaixasSemPosicao({
   unidades,
   prateleiras,
@@ -763,46 +787,26 @@ function CaixasSemPosicao({
       ))}
 
       {/* Título da zona */}
-      <Html
+      <HtmlAposMontar
         position={[centroX, 1.6, zMin]}
         center
-        distanceFactor={10}
-        zIndexRange={[40, 0]}
-        style={{ pointerEvents: 'none', whiteSpace: 'nowrap' }}
+        zIndexRange={[9, 0]}
+        style={{ pointerEvents: 'none' }}
       >
-        <div
-          style={{
-            background: 'rgba(12, 20, 36, 0.94)',
-            border: `2px solid ${ZONA_COR}`,
-            borderRadius: '8px',
-            padding: '6px 14px',
-            color: '#ffffff',
-            textAlign: 'center',
-            boxShadow: '0 4px 12px rgba(8, 15, 30, 0.4)',
-          }}
-        >
-          <div
-            style={{
-              fontSize: '12px',
-              fontWeight: 800,
-              letterSpacing: '0.12em',
-              color: '#f5b86a',
-            }}
-          >
-            SEM POSIÇÃO NO ERP
-          </div>
-          <div style={{ fontSize: '14px', fontWeight: 700 }}>
+        <div className={estilos.avisoZona}>
+          <span>Sem posição no ERP</span>
+          <strong>
             {semPosicao.length.toLocaleString('pt-BR')} unidades de gestão ·{' '}
             {itensDistintos.toLocaleString('pt-BR')} itens
-          </div>
+          </strong>
           {ocultas > 0 && (
-            <div style={{ fontSize: '11px', color: '#cbd5e1', marginTop: '2px' }}>
+            <small>
               Mostrando {visiveis.length.toLocaleString('pt-BR')} · +
               {ocultas.toLocaleString('pt-BR')} não desenhadas
-            </div>
+            </small>
           )}
         </div>
-      </Html>
+      </HtmlAposMontar>
 
       {/* Caixas no chão: uma por unidade de gestão */}
       {visiveis.map((unidade, indice) => {
@@ -918,16 +922,16 @@ function CaixaInterativa({
   const corCaixa = destacada
     ? '#e11d1d'
     : selecionada
-      ? '#3bd6c6'
+      ? '#3874fc'
       : alertaAtivo
         ? COR_ALERTA
         : corGrupo;
   const corEmissao = destacada
     ? '#ff2a2a'
     : selecionada
-      ? '#2fd6c6'
+      ? '#3874fc'
       : alertaAtivo
-        ? '#ff7a1a'
+        ? '#d9531e'
         : corGrupo;
   const corFita = destacada
     ? '#8f1111'
@@ -1041,39 +1045,14 @@ function CaixaInterativa({
         <Html
           position={[0, ALTURA_CAIXA / 2 + 1.5, 0]}
           center
-          distanceFactor={10}
-          zIndexRange={[100, 0]}
-          style={{
-            pointerEvents: 'none',
-            whiteSpace: 'nowrap',
-          }}
+          zIndexRange={[30, 20]}
+          style={{ pointerEvents: 'none' }}
         >
-          <style>{`
-            @keyframes cartaoEntrada {
-              from { opacity: 0; transform: translateY(8px) scale(0.94); }
-              to   { opacity: 1; transform: translateY(0) scale(1); }
-            }
-          `}</style>
-
-          <div
-            style={{
-              position: 'relative',
-              minWidth: '150px',
-              overflow: 'hidden',
-              borderRadius: '12px',
-              border: '1px solid #31415c',
-              background: 'rgba(12, 16, 24, 0.94)',
-              boxShadow: '0 10px 28px rgba(8, 15, 30, 0.45)',
-              backdropFilter: 'blur(6px)',
-              color: '#ffffff',
-              textAlign: 'center',
-              animation: 'cartaoEntrada 160ms ease-out',
-            }}
-          >
-            {/* Faixa de destaque na cor do grupo (ou vermelho durante a busca) */}
+          <div className={estilos.cartao}>
+            {/* Faixa na cor do grupo (ou vermelho durante a busca) */}
             <div
+              className={estilos.cartaoFaixa}
               style={{
-                height: '4px',
                 background: destacada
                   ? 'linear-gradient(90deg, #e11d1d, #ff6b6b)'
                   : alerta
@@ -1082,154 +1061,56 @@ function CaixaInterativa({
               }}
             />
 
-            <div style={{ padding: '10px 16px 12px' }}>
-              {/* Posição (prateleira · nível · posição) */}
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'center',
-                  gap: '5px',
-                  marginBottom: '8px',
-                }}
-              >
-                {(rotulo ?? endereco.split('-')).map((parte, indice) => (
-                  <span
-                    key={`${parte}-${indice}`}
-                    style={{
-                      padding: '2px 8px',
-                      borderRadius: '999px',
-                      border: '1px solid #2F6BC9',
-                      background: 'rgba(47, 107, 201, 0.18)',
-                      color: '#bcd3f7',
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      letterSpacing: '0.04em',
-                    }}
-                  >
-                    {parte}
-                  </span>
-                ))}
+            {/* Posição (prateleira · nível · posição) */}
+            <div className={estilos.cartaoPartes}>
+              {(rotulo ?? endereco.split('-')).map((parte, indice) => (
+                <span key={`${parte}-${indice}`}>{parte}</span>
+              ))}
+            </div>
+
+            {/* Alerta de estoque mínimo */}
+            {alerta && (
+              <div className={estilos.cartaoAlerta}>
+                <em>⚠ Abaixo do mínimo</em>
+                {itensEmAlerta.length > 0 && (
+                  <select>
+                    {itensEmAlerta.map((it) => (
+                      <option key={it} value={it}>
+                        {it}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
+            )}
 
-             {/* Alerta de estoque mínimo */}
-{alerta && (
-  <div style={{ marginBottom: '8px' }}>
-    <div
-      style={{
-        display: 'inline-block',
-        padding: '2px 10px',
-        borderRadius: '999px',
-        background: 'rgba(255, 106, 0, 0.18)',
-        border: '1px solid rgba(255, 106, 0, 0.65)',
-        color: '#ff9d3c',
-        fontSize: '11px',
-        fontWeight: 800,
-        letterSpacing: '0.04em',
-      }}
-    >
-      ⚠ Abaixo do mínimo
-    </div>
+            {/* Grupo de item (citg): cor + código */}
+            {grupos.length > 0 && (
+              <div className={estilos.cartaoLinha}>
+                <span>Grupo</span>
+                <b>
+                  <i style={{ background: corGrupo }} />
+                  {grupos.length === 1 ? grupos[0] : `${grupos.length} grupos (misto)`}
+                </b>
+              </div>
+            )}
 
-    {itensEmAlerta.length > 0 && (
-      <select
-        style={{
-          marginTop: '6px',
-          width: 'auto',
-          padding: '3px 8px',
-          borderRadius: '4px',
-          background: '#141f33',
-          color: '#ffd4a8',
-          border: '1px solid rgba(255, 106, 0, 0.5)',
-          fontSize: '11px',
-          fontWeight: 700,
-        }}
-      >
-        {itensEmAlerta.map((it) => (
-          <option key={it} value={it}>
-            {it}
-          </option>
-        ))}
-      </select>
-    )}
-  </div>
-)}
-
-              {/* Grupo de item (citg): bolinha com a cor + código */}
-              {grupos.length > 0 && (
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'center',
-                    alignItems: 'center',
-                    gap: '6px',
-                    marginBottom: '8px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    color: '#cbd5e1',
-                  }}
-                >
-                  <span
-                    style={{
-                      width: '10px',
-                      height: '10px',
-                      borderRadius: '3px',
-                      background: corGrupo,
-                      display: 'inline-block',
-                    }}
-                  />
-                  {grupos.length === 1
-                    ? `Grupo ${grupos[0]}`
-                    : `${grupos.length} grupos (misto)`}
-                </div>
-              )}
-
-              {/* Local cadastrado no ERP (loca) */}
-              <div
-                style={{
-                  display: 'inline-block',
-                  maxWidth: '230px',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  padding: '2px 10px',
-                  borderRadius: '6px',
-                  background: 'rgba(223, 143, 63, 0.16)',
-                  color: '#f5b86a',
-                  fontSize: '12px',
-                  fontWeight: 700,
-                }}
-              >
+            {/* Local cadastrado no ERP (loca) */}
+            <div className={estilos.cartaoLinha}>
+              <span>Local</span>
+              <b>
                 {locais.length === 0
                   ? 'Local não informado'
                   : locais.length <= 2
                     ? locais.join(' · ')
                     : `${locais.slice(0, 2).join(' · ')} +${locais.length - 2}`}
-              </div>
+              </b>
+            </div>
 
-              {/* Quantidade de unidades de gestão */}
-              <div
-                style={{
-                  marginTop: '8px',
-                  fontSize: '30px',
-                  lineHeight: 1,
-                  fontWeight: 800,
-                  color: '#ffffff',
-                }}
-              >
-                {quantidade.toLocaleString('pt-BR')}
-              </div>
-
-              <div
-                style={{
-                  marginTop: '3px',
-                  fontSize: '10px',
-                  fontWeight: 600,
-                  letterSpacing: '0.12em',
-                  textTransform: 'uppercase',
-                  color: '#94a3b8',
-                }}
-              >
-                unidades de gestão
-              </div>
+            {/* Quantidade de unidades de gestão */}
+            <div className={estilos.cartaoTotal}>
+              <strong>{quantidade.toLocaleString('pt-BR')}</strong>
+              <span>unidades de gestão</span>
             </div>
           </div>
         </Html>
@@ -1239,91 +1120,84 @@ function CaixaInterativa({
 }
 
 
+const PISO_LARGURA = 34;
+const PISO_PROFUNDIDADE = 30;
+const PISO_ESPESSURA = 0.9;
+const PISO_TOPO = -0.08;
+
+// Placa do piso, com os cantos arredondados.
+function criarFormaPiso() {
+  const x = PISO_LARGURA / 2;
+  const y = PISO_PROFUNDIDADE / 2;
+  const raio = 0.9;
+  const forma = new Shape();
+  forma.moveTo(-x + raio, -y);
+  forma.lineTo(x - raio, -y);
+  forma.quadraticCurveTo(x, -y, x, -y + raio);
+  forma.lineTo(x, y - raio);
+  forma.quadraticCurveTo(x, y, x - raio, y);
+  forma.lineTo(-x + raio, y);
+  forma.quadraticCurveTo(-x, y, -x, y - raio);
+  forma.lineTo(-x, -y + raio);
+  forma.quadraticCurveTo(-x, -y, -x + raio, -y);
+  return forma;
+}
+
+// Linhas do piso, uma a cada metro.
+function criarLinhasPiso() {
+  const x = PISO_LARGURA / 2 - 1;
+  const z = PISO_PROFUNDIDADE / 2 - 1;
+  const pontos: number[] = [];
+  for (let i = -x; i <= x; i += 1) pontos.push(i, 0, -z, i, 0, z);
+  for (let i = -z; i <= z; i += 1) pontos.push(-x, 0, i, x, 0, i);
+  return new Float32Array(pontos);
+}
+
+// Sombra suave do piso sobre o fundo da página.
+function criarSombraPiso() {
+  const tela = document.createElement('canvas');
+  tela.width = 256;
+  tela.height = 256;
+  const contexto = tela.getContext('2d');
+  if (contexto) {
+    contexto.filter = 'blur(14px)';
+    contexto.fillStyle = 'rgba(70, 80, 105, 0.45)';
+    contexto.fillRect(40, 40, 176, 176);
+  }
+  return new CanvasTexture(tela);
+}
+
 function Galpao() {
+  const forma = useMemo(criarFormaPiso, []);
+  const linhas = useMemo(criarLinhasPiso, []);
+  const sombra = useMemo(criarSombraPiso, []);
+
   return (
     <group>
-      {/* Piso industrial */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, -0.08, 0]}
+        position={[0, PISO_TOPO - PISO_ESPESSURA - 0.3, 0]}
+      >
+        <planeGeometry args={[PISO_LARGURA * 1.45, PISO_PROFUNDIDADE * 1.45]} />
+        <meshBasicMaterial map={sombra} transparent depthWrite={false} toneMapped={false} />
+      </mesh>
+
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, PISO_TOPO - PISO_ESPESSURA, 0]}
         receiveShadow
       >
-        <planeGeometry args={[34, 30]} />
-        <meshStandardMaterial
-          color="#C5CFDB"
-          roughness={0.88}
-          metalness={0.08}
-        />
+        <extrudeGeometry args={[forma, { depth: PISO_ESPESSURA, bevelEnabled: false }]} />
+        <meshStandardMaterial attach="material-0" color="#e9ebef" roughness={0.95} />
+        <meshStandardMaterial attach="material-1" color="#eef0f4" roughness={0.95} />
       </mesh>
 
-      {/* Parede traseira */}
-      <mesh position={[0, 4, 14.9]} receiveShadow>
-        <boxGeometry args={[34, 8, 0.22]} />
-        <meshStandardMaterial
-          color="#EEF2F6"
-          roughness={0.72}
-          metalness={0.12}
-          transparent
-          opacity={0.58}
-        />
-      </mesh>
-
-      {/* Parede esquerda */}
-      <mesh position={[-17, 4, 0]} receiveShadow>
-        <boxGeometry args={[0.22, 8, 30]} />
-        <meshStandardMaterial
-          color="#EEF2F6"
-          roughness={0.72}
-          transparent
-          opacity={0.58}
-        />
-      </mesh>
-
-      {/* Parede direita */}
-      <mesh position={[17, 4, 0]}>
-        <boxGeometry args={[0.22, 8, 30]} />
-        <meshStandardMaterial
-          color="#EEF2F6"
-          transparent
-          opacity={0.28}
-          roughness={0.72}
-        />
-      </mesh>
-
-      {/* Malha técnica do piso */}
-      <gridHelper
-        args={[34, 34, '#9FB0C7', '#9FB0C7']}
-        position={[0, -0.065, 0]}
-      />
-
-      {/* Demarcações industriais */}
-      {[-10, -5, 0, 5, 10].map((z) => (
-        <mesh
-          key={`faixa-z-${z}`}
-          position={[0, -0.045, z]}
-        >
-          <boxGeometry args={[32, 0.018, 0.055]} />
-          <meshStandardMaterial
-            color={AMARELO_SEGURANCA}
-            emissive="#545447"
-            emissiveIntensity={0.12}
-          />
-        </mesh>
-      ))}
-
-      {[-12, -7, -2, 3, 8, 13].map((x) => (
-        <mesh
-          key={`faixa-x-${x}`}
-          position={[x, -0.044, 0]}
-        >
-          <boxGeometry args={[0.055, 0.018, 26]} />
-          <meshStandardMaterial
-            color={AMARELO_SEGURANCA}
-            emissive="#5b4300"
-            emissiveIntensity={0.12}
-          />
-        </mesh>
-      ))}
+      <lineSegments position={[0, PISO_TOPO + 0.015, 0]}>
+        <bufferGeometry>
+          <bufferAttribute attach="attributes-position" args={[linhas, 3]} />
+        </bufferGeometry>
+        <lineBasicMaterial color="#bfc6d2" toneMapped={false} />
+      </lineSegments>
     </group>
   );
 }
@@ -1429,6 +1303,24 @@ function FocoCamera({
 
 
 
+// No desktop, desloca a imagem para o centro da área livre entre os cards.
+function CentralizarCena({ painelAberto }: { painelAberto: boolean }) {
+  const { camera, size } = useThree();
+
+  useEffect(() => {
+    if (!(camera instanceof PerspectiveCamera)) return;
+    const { width, height } = size;
+    if (width >= 1024) {
+      const desvioX = painelAberto ? 0.01 : -0.08;
+      camera.setViewOffset(width, height, desvioX * width, 0.05 * height, width, height);
+    } else {
+      camera.clearViewOffset();
+    }
+  }, [camera, size, painelAberto]);
+
+  return null;
+}
+
 function Ambiente({
   prateleiras,
   unidades,
@@ -1484,8 +1376,8 @@ function Ambiente({
 
   return (
     <>
-      <color attach="background" args={['#e9e3e3']} />
-      <fog attach="fog" args={['#0a0f1a', 42, 78]} />
+      <color attach="background" args={[FUNDO]} />
+      <fog attach="fog" args={[FUNDO, 90, 170]} />
 
       <ambientLight intensity={1.15} />
 
@@ -1561,12 +1453,13 @@ function Ambiente({
       />
 
       {/* Câmera e controles */}
+      <CentralizarCena painelAberto={enderecoSelecionado !== null} />
       <FocoCamera foco={foco} prateleiras={prateleiras} />
       <OrbitControls
         makeDefault
         target={[0, 1.7, 0]}
         minDistance={7}
-        maxDistance={52}
+        maxDistance={75}
         maxPolarAngle={Math.PI / 2.02}
         enableDamping
         dampingFactor={0.06}
@@ -1583,6 +1476,7 @@ export default function Galpao3D({
   armazens = [],
   armazemAtual = null,
   onSelecionarArmazem,
+  navegacao,
 }: Galpao3DProps) {
   const [prateleiras, setPrateleiras] = useState<
     PrateleiraConfig[]
@@ -1776,6 +1670,12 @@ export default function Galpao3D({
       contagem.set(codigo, (contagem.get(codigo) ?? 0) + 1);
     });
 
+    // Entrega as cores em ordem alfabética, para não depender da ordem dos dados.
+    Array.from(contagem.keys())
+      .filter((codigo) => codigo !== 'SEM GRUPO')
+      .sort()
+      .forEach(corDoGrupo);
+
     return Array.from(contagem.entries())
       .map(([codigo, total]) => ({
         codigo,
@@ -1842,6 +1742,37 @@ export default function Galpao3D({
     return { total: encontradas.length, no3d: no3d.length };
   }, [codigoBusca, modoBusca, unidadesERP, prateleiras]);
 
+  // Quantidade e mínimo de cada item em alerta, só para listar no card.
+  const listaAbaixoMinimo = useMemo(() => {
+    const porHuid = new Map<string, UnidadeERP>();
+    unidadesERP.forEach((u) => {
+      if (u.unidadeGestao) porHuid.set(String(u.unidadeGestao), u);
+    });
+
+    const linhas = new Map<string, { item: string; quantidade: number; minimo: number }>();
+    porHuid.forEach((u) => {
+      const item = String(u.item ?? '').trim().toUpperCase();
+      if (!itensAbaixoMinimo.has(item)) return;
+      const linha = linhas.get(item) ?? { item, quantidade: 0, minimo: 0 };
+      linha.quantidade += Number(u.quantidade) || 0;
+      linha.minimo = Math.max(
+        linha.minimo,
+        Number((u as unknown as { sfst?: unknown }).sfst) || 0,
+      );
+      linhas.set(item, linha);
+    });
+
+    return Array.from(linhas.values()).sort(
+      (a, b) => a.quantidade / a.minimo - b.quantidade / b.minimo,
+    );
+  }, [unidadesERP, itensAbaixoMinimo]);
+
+  // Clique em um item ou grupo dos cards: preenche a busca do cabeçalho.
+  const pesquisar = (modo: ModoBusca, termo: string) => {
+    setModoBusca(modo);
+    setCodigoBusca(termo);
+  };
+
   const percentualMapeado = indicadores.totalUnidades
     ? Math.round((indicadores.mapeadas / indicadores.totalUnidades) * 100)
     : 0;
@@ -1860,17 +1791,16 @@ export default function Galpao3D({
   );
 
 
+  const maiorArmazem = Math.max(1, ...listaArmazens.map((a) => a.total));
+
   return (
-    <main
-      className="relative h-screen w-screen overflow-hidden bg-[#0a0f1a] text-white"
-      aria-label="Dashboard tridimensional do galpão"
-    >
+    <main className={estilos.tela} aria-label="Dashboard tridimensional do galpão">
       {/* Visualização 3D: permanece independente dos cards HTML. */}
-      <div className="absolute inset-0">
+      <div className={estilos.cena}>
         <Canvas
           shadows
           camera={{
-            position: [22, 18, -20],
+            position: [37, 33, -34],
             fov: 45,
             near: 0.1,
             far: 200,
@@ -1897,42 +1827,31 @@ export default function Galpao3D({
         </Canvas>
       </div>
 
-      {/* Camada do dashboard. pointer-events-none mantém o mouse livre
-          para orbitar o galpão; os cards reativam os eventos. */}
-      <div className="pointer-events-none absolute inset-0 z-10 flex flex-col">
-        <header className="pointer-events-auto flex min-h-[58px] flex-wrap items-center justify-between gap-3 border-b border-black bg-black px-4 py-2 shadow-lg backdrop-blur-md">
-          <div>
-  <p
-    className="text-[26px] uppercase leading-none tracking-[0.04em] text-slate-100 "
-    style={{ fontFamily: "'Anton', sans-serif" }}
-  >
-    PROTECTA
-  </p>
-  <p className="text-[10px] uppercase tracking-[0.3em] text-slate-200">
-    Proteção a toda Prova
-  </p>
-</div>
+      {/* Cards sobrepostos. A camada deixa o mouse livre para orbitar o
+          galpão; só os cards e botões recebem cliques. */}
+      <div className={estilos.camada} data-painel={caixaSelecionada ? 'aberto' : undefined}>
+        <header className={estilos.cabecalho}>
+          <div className={estilos.marca}>
+            <strong>PROTECTA</strong>
+            <span>Proteção a toda Prova</span>
+          </div>
 
-          <div className="flex min-w-[260px] flex-1 max-w-[400px] items-center gap-2 rounded-lg border border-[#31415c] bg-[#141f33] px-2 py-1.5">
+          <div>{navegacao}</div>
+
+          <div className={estilos.busca} role="search">
             {/* Alternador entre filtrar por item ou por grupo de item (citg) */}
-            <div className="flex shrink-0 overflow-hidden rounded-md border border-[#31415c]">
+            <div className={estilos.segmentos}>
               {(['item', 'grupo'] as ModoBusca[]).map((modo) => (
                 <button
                   key={modo}
                   type="button"
                   onClick={() => setModoBusca(modo)}
                   aria-pressed={modoBusca === modo}
-                  className={`px-2 py-0.5 text-[15px] font-semibold transition ${
-                    modoBusca === modo
-                      ? 'bg-blue-500/30 text-white'
-                      : 'text-slate-300 hover:bg-white/5'
-                  }`}
                 >
                   {modo === 'item' ? 'Item' : 'Grupo'}
                 </button>
               ))}
             </div>
-            <span className="text-slate-100">⌕</span>
             <input
               type="search"
               value={codigoBusca}
@@ -1947,11 +1866,10 @@ export default function Galpao3D({
                   ? 'Pesquisar grupo de item'
                   : 'Pesquisar código do item'
               }
-              className="w-full min-w-0 bg-transparent text-15px text-white outline-none placeholder:text-slate-100"
             />
             {resultadoBusca && (
-              <span className="shrink-0 text-[8px] text-slate-400">
-                {resultadoBusca.total} un. · {resultadoBusca.no3d} no 3D
+              <span className={estilos.resultado}>
+                {numero(resultadoBusca.total)} un. · {numero(resultadoBusca.no3d)} no 3D
               </span>
             )}
             {codigoBusca && (
@@ -1959,324 +1877,397 @@ export default function Galpao3D({
                 type="button"
                 onClick={() => setCodigoBusca('')}
                 aria-label="Limpar pesquisa"
-                className="shrink-0 rounded px-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
+                className={estilos.limpar}
               >
                 ×
               </button>
             )}
           </div>
-
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {[
-              { label: 'UNIDADES DE GESTÃO', value: numero(indicadores.totalUnidades), color: 'text-white' },
-              { label: 'ITENS DIFERENTES', value: numero(indicadores.totalItens), color: 'text-white' },
-              { label: 'MAPEADAS NO 3D', value: numero(indicadores.mapeadas), color: 'text-emerald-400' },
-              { label: 'SEM ENDEREÇO', value: numero(indicadores.semMapeamento), color: indicadores.semMapeamento ? 'text-amber-300' : 'text-emerald-400' },
-            ].map((card) => (
-              <div key={card.label} className="min-w-[112px] rounded-lg border border-[#263650] bg-[#141f33]/95 px-3 py-1.5">
-                <p className="text-[10px] font-semibold tracking-wider text-slate-300">{card.label}</p>
-                <p className={`mt-0.5 text-lg font-bold tabular-nums ${card.color}`}>{card.value}</p>
-              </div>
-            ))}
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="rounded-md border border-[#31415c] bg-[#17243a] px-3 py-1.5 text-[15px] text-slate-300">
-              Atualização automática · 30s
-            </div>
-            <button
-              type="button"
-              onClick={() => setGirando((atual) => !atual)}
-              aria-pressed={!girando}
-              className="rounded-md border border-[#31415c] bg-[#17243a] px-3 py-1.5 text-[15px] font-semibold text-slate-200 transition hover:bg-[#1f3150]"
-            >
-              {girando ? '⏸ Parar rotação' : ' Retomar rotação'}
-            </button>
-          </div>
         </header>
 
-        {/* Navegação entre armazéns */}
-        {armazens.length > 0 && (
-          <nav
-            aria-label="Navegação entre armazéns"
-            className="pointer-events-auto flex items-center gap-2 overflow-x-auto border-b border-[#26344d] bg-[#0c1424]/90 px-4 py-1.5 backdrop-blur-md"
-          >
-            <span className="shrink-0 text-[15px] font-bold tracking-[0.15em] text-slate-100">
-              ARMAZÉM
-            </span>
-            {armazens.map((armazem) => {
-              const selecionado = armazem.codigo === armazemAtual;
-              return (
+        <section className={estilos.titulo}>
+          <div>
+            <h1>{armazemAtual ? `Galpão ${armazemAtual}` : 'Galpão'}</h1>
+            <p>Atualização automática · 30s</p>
+          </div>
+          <dl className={estilos.indicadores}>
+            {[
+              { rotulo: 'Unidades de gestão', valor: indicadores.totalUnidades, tom: '' },
+              { rotulo: 'Itens diferentes', valor: indicadores.totalItens, tom: '' },
+              { rotulo: 'Mapeadas no 3D', valor: indicadores.mapeadas, tom: 'ok' },
+              {
+                rotulo: 'Sem endereço',
+                valor: indicadores.semMapeamento,
+                tom: indicadores.semMapeamento ? 'atencao' : 'ok',
+              },
+            ].map((card) => (
+              <div key={card.rotulo}>
+                <dd>
+                  {numero(card.valor)}
+                  {card.tom && <i data-tom={card.tom} />}
+                </dd>
+                <dt>{card.rotulo}</dt>
+              </div>
+            ))}
+          </dl>
+
+          {/* Navegação entre armazéns */}
+          {armazens.length > 0 && (
+            <nav
+              aria-label="Navegação entre armazéns"
+              className={`${estilos.segmentos} ${estilos.armazens}`}
+            >
+              {armazens.map((armazem) => (
                 <button
                   key={armazem.codigo}
                   type="button"
                   onClick={() => trocarArmazem(armazem.codigo)}
-                  aria-pressed={selecionado}
-                  className={`flex shrink-0 items-center gap-2 rounded-md border px-3 py-1 text-[11px] font-semibold transition ${
-                    selecionado
-                      ? 'border-blue-400/70 bg-blue-500/20 text-white'
-                      : 'border-[#31415c] bg-[#17243a] text-slate-300 hover:bg-[#1f3150]'
-                  }`}
+                  aria-pressed={armazem.codigo === armazemAtual}
                 >
-                  {armazem.codigo}
-                  <span className="rounded bg-black/25 px-1.5 py-0.5 text-[15px] font-bold tabular-nums text-slate-300">
-                    {numero(armazem.total)}
-                  </span>
+                  {armazem.codigo} <b>{numero(armazem.total)}</b>
                 </button>
-              );
-            })}
-          </nav>
-        )}
+              ))}
+            </nav>
+          )}
+        </section>
 
-        <div className="flex min-h-0 flex-1 justify-between gap-3 p-3">
-          <aside className="pointer-events-auto hidden w-[205px] shrink-0 flex-col gap-3 overflow-y-auto lg:flex">
-            <section className="rounded-xl border border-[#263650] bg-[#111c2e]/95 p-3 shadow-xl backdrop-blur-md">
-              <h2 className="text-[13px] font-bold tracking-[0.15em] text-slate-100">UNIDADES POR ARMAZÉM</h2>
-              <div className="mt-3 space-y-3">
-                {listaArmazens.length ? listaArmazens.slice(0, 6).map((grupo, index) => {
-                  const percentual = totalGeralArmazens
-                    ? (grupo.total / totalGeralArmazens) * 100
-                    : 0;
-                  const cores = ['#3b82f6', '#10b981', '#f59e0b', '#a78bfa', '#06b6d4', '#f97316'];
-                  const selecionado = grupo.nome === armazemAtual;
-                  return (
-                    <button
-                      key={grupo.nome}
-                      type="button"
-                      onClick={() => trocarArmazem(grupo.nome)}
-                      title="Ver este armazém no 3D"
-                      className={`block w-full cursor-pointer rounded-md px-1.5 py-1 text-left transition hover:bg-white/5 ${
-                        selecionado ? 'bg-blue-500/15 ring-1 ring-blue-400/60' : ''
-                      }`}
-                    >
-                      <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
-                        <span className="truncate text-slate-300">{grupo.nome}</span>
-                        <span className="shrink-0 font-semibold text-slate-100">{numero(grupo.total)}</span>
-                      </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-slate-700/70">
-                        <div className="h-full rounded-full" style={{ width: `${percentual}%`, backgroundColor: cores[index % cores.length] }} />
-                      </div>
-                    </button>
-                  );
-                }) : <p className="text-[10px] text-slate-500">Aguardando dados do ERP...</p>}
-              </div>
-            </section>
+        {/* Coluna esquerda */}
+        <aside className={`${estilos.vidro} ${estilos.coluna}`} aria-label="Situação do estoque">
+          <h2>Estoque</h2>
 
-            <section className="rounded-xl border border-[#263650] bg-[#111c2e]/95 p-3 shadow-xl backdrop-blur-md">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[13px] font-bold tracking-[0.15em] text-slate-100">OCUPAÇÃO POR PRATELEIRA</h2>
-                <span className="text-[15px] font-bold text-blue-100">{indicadores.percentualOcupacao}%</span>
+          <CardEstoque
+            titulo="Ocupação"
+            situacao={
+              indicadores.percentualOcupacao >= 90
+                ? 'Quase cheio'
+                : indicadores.percentualOcupacao >= 70
+                  ? 'Enchendo'
+                  : 'Com espaço'
+            }
+            tom={
+              indicadores.percentualOcupacao >= 90
+                ? 'critico'
+                : indicadores.percentualOcupacao >= 70
+                  ? 'atencao'
+                  : 'ok'
+            }
+          >
+            <p className={estilos.frase}>
+              <b>{numero(indicadores.posicoesOcupadas)}</b> posições ocupadas
+            </p>
+            <Barra percentual={indicadores.percentualOcupacao} rotulo="Posições ocupadas" />
+            <ul className={estilos.linhas}>
+              <li>
+                <span data-tom="azul">Livres</span>
+                <b>{numero(indicadores.posicoesLivres)}</b>
+              </li>
+              <li>
+                <span data-tom="neutro">Capacidade</span>
+                <b>{numero(indicadores.capacidadeTotal)}</b>
+              </li>
+              <li>
+                <span data-tom="neutro">Prateleiras</span>
+                <b>{numero(prateleiras.length)}</b>
+              </li>
+            </ul>
+          </CardEstoque>
+
+          <CardEstoque
+            titulo="Endereçamento"
+            situacao={indicadores.semMapeamento ? 'Há unidades a endereçar' : 'Em dia'}
+            tom={indicadores.semMapeamento ? 'atencao' : 'ok'}
+          >
+            <p className={estilos.frase}>
+              <b>{numero(indicadores.mapeadas)}</b> unidades com endereço
+            </p>
+            <Barra percentual={percentualMapeado} rotulo="Estoque mapeado" />
+            {indicadores.semMapeamento > 0 && (
+              <p className={`${estilos.aviso} ${estilos.avisoAtencao}`}>
+                {numero(indicadores.semMapeamento)} unidade(s) precisam de associação a uma
+                posição.
+              </p>
+            )}
+          </CardEstoque>
+
+          <CardEstoque
+            titulo="Estoque mínimo"
+            situacao={itensAbaixoMinimo.size ? 'Repor' : 'Em dia'}
+            tom={itensAbaixoMinimo.size ? 'critico' : 'ok'}
+          >
+            <p
+              className={`${estilos.aviso} ${
+                itensAbaixoMinimo.size ? estilos.avisoCritico : estilos.avisoOk
+              }`}
+            >
+              {itensAbaixoMinimo.size
+                ? `${numero(itensAbaixoMinimo.size)} item(ns) abaixo do estoque mínimo`
+                : 'Nenhum item abaixo do mínimo neste armazém.'}
+            </p>
+            <ul className={`${estilos.linhas} ${estilos.rolavel}`}>
+              {listaAbaixoMinimo.map((linha) => (
+                <li key={linha.item}>
+                  <button
+                    type="button"
+                    onClick={() => pesquisar('item', linha.item)}
+                    title="Pesquisar este item"
+                  >
+                    <span data-tom="critico">{linha.item}</span>
+                    <b>
+                      {numero(linha.quantidade)} de {numero(linha.minimo)}
+                    </b>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </CardEstoque>
+
+          <CardEstoque
+            titulo="Grupos de item"
+            situacao={`${numero(gruposItem.length)} no armazém`}
+            tom="azul"
+          >
+            <ul className={`${estilos.linhas} ${estilos.rolavel}`}>
+              {gruposItem.map((grupo) => (
+                <li key={grupo.codigo}>
+                  <button
+                    type="button"
+                    disabled={grupo.codigo === 'SEM GRUPO'}
+                    onClick={() => pesquisar('grupo', grupo.codigo)}
+                    title="Pesquisar este grupo"
+                  >
+                    <span>
+                      <i style={{ background: grupo.cor }} />
+                      {grupo.codigo}
+                    </span>
+                    <b>{numero(grupo.total)}</b>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </CardEstoque>
+
+          <CardEstoque titulo="Resumo do estoque" situacao="Armazém atual" tom="neutro">
+            <ul className={estilos.linhas}>
+              <li>
+                <span data-tom="neutro">Itens distintos</span>
+                <b>{numero(indicadores.totalItens)}</b>
+              </li>
+              <li>
+                <span data-tom="neutro">Grupos de item</span>
+                <b>{numero(gruposItem.length)}</b>
+              </li>
+              <li>
+                <span data-tom="neutro">Armazéns identificados</span>
+                <b>{listaArmazens.length}</b>
+              </li>
+              <li>
+                <span data-tom="neutro">Locais identificados</span>
+                <b>{numero(indicadores.capacidadeTotal)}</b>
+              </li>
+            </ul>
+          </CardEstoque>
+        </aside>
+
+        {/* Centro livre para o 3D, com o botão de rotação */}
+        <div className={estilos.centro}>
+          <button
+            type="button"
+            className={estilos.rotacao}
+            onClick={() => setGirando((atual) => !atual)}
+            aria-pressed={!girando}
+          >
+            {girando ? 'Parar rotação' : 'Retomar rotação'}
+          </button>
+        </div>
+
+        {/* Cards de baixo */}
+        <div className={estilos.rodape}>
+          <section className={`${estilos.vidro} ${estilos.grafico}`}>
+            <h2>Unidades por armazém</h2>
+            <p className={estilos.numero}>
+              {numero(totalGeralArmazens)} <span>/ unidades</span>
+            </p>
+            {listaArmazens.length ? (
+              <div className={estilos.colunas} data-tipo="trilho">
+                {listaArmazens.map((grupo) => (
+                  <button
+                    key={grupo.nome}
+                    type="button"
+                    onClick={() => trocarArmazem(grupo.nome)}
+                    title="Ver este armazém no 3D"
+                    aria-pressed={grupo.nome === armazemAtual}
+                  >
+                    <b>{numero(grupo.total)}</b>
+                    <i>
+                      <i style={{ height: `${Math.max(3, (grupo.total / maiorArmazem) * 100)}%` }} />
+                    </i>
+                    <span>{grupo.nome}</span>
+                  </button>
+                ))}
               </div>
-              <div className="mt-2 flex items-center justify-between text-[12px]">
-                <span className="text-slate-100">Posições ocupadas</span>
-                <strong className="text-slate-50">{numero(indicadores.posicoesOcupadas)} / {numero(indicadores.capacidadeTotal)}</strong>
-              </div>
-              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-700/70">
-                <div className="h-full rounded-full bg-red-500" style={{ width: `${indicadores.percentualOcupacao}%` }} />
-              </div>
-              <div className="mt-3 max-h-52 space-y-2 overflow-y-auto pr-1">
-                {indicadores.ocupacaoPorPrateleira.length ? indicadores.ocupacaoPorPrateleira.map((prateleira) => (
+            ) : (
+              <p className={estilos.vazio}>Aguardando dados do ERP...</p>
+            )}
+          </section>
+
+          <section className={`${estilos.vidro} ${estilos.grafico}`}>
+            <h2>Ocupação por prateleira</h2>
+            <p className={estilos.numero}>
+              {indicadores.percentualOcupacao}%{' '}
+              <span>
+                {numero(indicadores.posicoesOcupadas)} / {numero(indicadores.capacidadeTotal)}{' '}
+                posições ocupadas
+              </span>
+            </p>
+            {indicadores.ocupacaoPorPrateleira.length ? (
+              <div className={estilos.prateleiras}>
+                {indicadores.ocupacaoPorPrateleira.map((prateleira) => (
                   <button
                     key={prateleira.nome}
                     type="button"
                     onClick={() => focarPrateleira(prateleira.nome)}
                     title="Ver esta prateleira no 3D"
-                    className={`block w-full cursor-pointer rounded-md px-1.5 py-1 text-left transition hover:bg-white/5 ${
-                      foco?.nome === prateleira.nome ? 'bg-blue-500/15 ring-1 ring-blue-400/60' : ''
-                    }`}
+                    aria-pressed={foco?.nome === prateleira.nome}
                   >
-                    <div className="mb-1 flex items-center justify-between gap-2 text-[12px]">
-                      <span className="truncate text-slate-300">{prateleira.nome}</span>
-                      <span className="shrink-0 text-slate-300">{prateleira.ocupadas}/{prateleira.capacidade}</span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-slate-700/70">
-                      <div
-                        className={`h-full rounded-full ${prateleira.percentual >= 90 ? 'bg-rose-400' : prateleira.percentual >= 70 ? 'bg-amber-400' : 'bg-emerald-400'}`}
+                    <span>{prateleira.nome}</span>
+                    <i>
+                      <i
+                        data-tom={
+                          prateleira.percentual >= 90
+                            ? 'critico'
+                            : prateleira.percentual >= 70
+                              ? 'atencao'
+                              : 'azul'
+                        }
                         style={{ width: `${prateleira.percentual}%` }}
                       />
-                    </div>
-                    <p className="mt-0.5 text-right text-[8px] text-slate-500">{prateleira.percentual}% · {numero(prateleira.livres)} livres</p>
+                    </i>
+                    <b>
+                      {prateleira.ocupadas}/{prateleira.capacidade}
+                    </b>
+                    <small>
+                      {prateleira.percentual}% · {numero(prateleira.livres)} livres
+                    </small>
                   </button>
-                )) : (
-                  <p className="text-[9px] leading-relaxed text-slate-500">Aguardando cadastro das prateleiras e endereços no formato A1-N1-P1.</p>
-                )}
+                ))}
               </div>
-            </section>
-
-            <section className="rounded-xl border border-[#263650] bg-[#111c2e]/95 p-3 shadow-xl backdrop-blur-md">
-              <h2 className="text-[15px] font-bold tracking-[0.15em] text-slate-100">RESUMO DO ESTOQUE</h2>
-              <div className="mt-3 space-y-2">
-                <div className="flex items-center justify-between text-[12px]">
-                  <span className="text-slate-100">Itens distintos</span>
-                  <strong>{numero(indicadores.totalItens)}</strong>
-                </div>
-                <div className="flex items-center justify-between text-[12px]">
-                  <span className="text-slate-100">Grupos de item</span>
-                  <strong>{numero(gruposItem.length)}</strong>
-                </div>
-                <div className="flex items-center justify-between text-[12px]">
-                  <span className="text-slate-100">Armazéns identificados</span>
-                  <strong>{listaArmazens.length}</strong>
-                </div>
-                <div className="flex items-center justify-between text-[12px]">
-                  <span className="text-slate-100">Locais Identificados</span>
-                  <strong>{indicadores.capacidadeTotal}</strong>
-                </div>
-              </div>
-            </section>
-          </aside>
-          <div className="flex-1" aria-hidden="true" />
-
-          <aside className="pointer-events-auto hidden w-[215px] shrink-0 flex-col gap-3 overflow-y-auto lg:flex">
-            <section className="rounded-xl border border-[#263650] bg-[#111c2e]/95 p-3 shadow-xl backdrop-blur-md">
-              <h2 className="text-[13px] font-bold tracking-[0.15em] text-slate-100">MAPEAMENTO DO ESTOQUE</h2>
-              <div className="mt-3 flex items-center gap-3">
-                <div className="relative flex h-[88px] w-[88px] shrink-0 items-center justify-center rounded-full" style={{ background: `conic-gradient(#10b981 ${percentualMapeado}%, #334155 0)` }}>
-                  <div className="flex h-[66px] w-[66px] flex-col items-center justify-center rounded-full bg-[#111c2e]">
-                    <strong className="text-xl tabular-nums">{percentualMapeado}%</strong>
-                    <span className="text-[8px] text-slate-500">mapeado</span>
-                  </div>
-                </div>
-                <div className="min-w-0 space-y-2 text-[12px]">
-                  <div><p className="text-slate-200">Com Endereço</p><strong className="text-emerald-400">{numero(indicadores.mapeadas)}</strong></div>
-                  <div><p className="text-slate-">Sem Endereço</p><strong className="text-amber-300">{numero(indicadores.semMapeamento)}</strong></div>
-                </div>
-              </div>
-              <p className="mt-3 text-[9px] leading-relaxed text-slate-500"></p>
-            </section>
-
-            <section className="rounded-xl border border-[#263650] bg-[#111c2e]/95 p-3 shadow-xl backdrop-blur-md">
-              <h2 className="text-[15px] font-bold tracking-[0.15em] text-slate-100">ATENÇÃO</h2>
-              <div className="mt-3 space-y-3">
-                <div className="flex gap-2">
-                  <span className="mt-0.5 text-amber-500">●</span>
-                  <div><p className="text-[15px] font-medium text-slate-200">Unidades sem posição 3D</p><p className="text-[14px] text-slate-100">{numero(indicadores.semMapeamento)} unidade(s) precisam de associação a uma posição.</p></div>
-                </div>
-                <div className="flex gap-2">
-                   <span className={`mt-0.5 ${itensAbaixoMinimo.size ? 'text-orange-500' : 'text-emerald-400'}`}>●</span>      
-                      <p className="text-[15px] font-medium text-slate-200">Itens abaixo do estoque mínimo</p>
-                   <p className="text-[14px] text-slate-100">
-                    {itensAbaixoMinimo.size
-                           ? `${numero(itensAbaixoMinimo.size)} item(ns) estão abaixo do estoque mínimo.`
-                  :  'Nenhum item abaixo do mínimo neste armazém.'}
-                       </p>
-                       </div>
-                   </div>
-            </section>
-          </aside>
+            ) : (
+              <p className={estilos.vazio}>
+                Aguardando cadastro das prateleiras e endereços no formato A1-N1-P1.
+              </p>
+            )}
+          </section>
         </div>
 
         {/* Painel lateral de detalhes da caixa clicada */}
         {caixaSelecionada && (
-          <div className="pointer-events-auto absolute right-3 top-24 z-30 w-[300px] max-w-[85vw] overflow-hidden rounded-2xl border border-[#2a3a57] bg-[#0c1424]/95 shadow-2xl backdrop-blur-md">
-            <div
-              className={`h-1 w-full ${
-                caixaSelecionada.semPosicao ? 'bg-amber-400' : 'bg-teal-400'
-              }`}
-            />
-            <div className="flex items-start justify-between gap-2 px-4 pt-3">
-              <div>
-                <p className="text-[11px] font-bold tracking-[0.18em] text-slate-400">
-                  DETALHES DA LOCALIZAÇÃO
-                </p>
-                <p className="mt-1 text-lg font-extrabold leading-tight text-white">
-                  {caixaSelecionada.endereco}
-                </p>
-              </div>
+          <aside className={estilos.painel} aria-label="Detalhes da localização">
+            <div className={estilos.painelTopo}>
+              <span>Detalhes da localização</span>
               <button
                 type="button"
                 onClick={() => setCaixaSelecionada(null)}
                 aria-label="Fechar detalhes"
-                className="shrink-0 rounded-md px-2 py-0.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
               >
                 ×
               </button>
             </div>
+            <h2>{caixaSelecionada.endereco}</h2>
 
             {/* Chips de posição (prateleira · nível · posição) */}
-            <div className="flex flex-wrap gap-1.5 px-4 pt-3">
+            <div className={estilos.chips}>
               {caixaSelecionada.partes.map((parte, indice) => (
-                <span
-                  key={`${parte}-${indice}`}
-                  className="rounded-full border border-blue-500/40 bg-blue-500/15 px-2 py-0.5 text-[15px] font-bold tracking-wide text-blue-200"
-                >
-                  {parte}
-                </span>
+                <span key={`${parte}-${indice}`}>{parte}</span>
               ))}
             </div>
 
-            <div className="mt-3 space-y-3 px-4 pb-4">
-              {/* Código(s) do item */}
-              <div>
-                <p className="text-[12px] font-bold tracking-[0.15em] text-slate-400">
-                  CÓDIGO DO ITEM
-                </p>
-                <p className="mt-1 text-sm font-semibold text-slate-100">
-                  {caixaSelecionada.itens.length
-                    ? caixaSelecionada.itens.join(' · ')
-                    : 'Não informado'}
-                </p>
-              </div>
-
-              {/* Grupo(s) de item (citg) com a cor correspondente */}
-              <div>
-                <p className="text-[12px] font-bold tracking-[0.15em] text-slate-400">
-                  GRUPO DE ITEM
-                </p>
-                {caixaSelecionada.grupos.length ? (
-                  <div className="mt-1 flex flex-wrap gap-1.5">
-                    {caixaSelecionada.grupos.map((grupo) => (
-                      <span
-                        key={grupo}
-                        className="flex items-center gap-1.5 rounded-full border border-[#2a3a57] bg-[#141f33]/80 px-2 py-0.5 text-[11px] font-semibold text-slate-100"
-                      >
-                        <span
-                          className="h-2.5 w-2.5 rounded-sm ring-1 ring-black/30"
-                          style={{ backgroundColor: corDoGrupo(grupo) }}
-                        />
-                        {grupo}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="mt-1 text-xs font-medium text-slate-500">Não informado</p>
-                )}
-              </div>
-
-              {/* Local cadastrado no ERP (loca) */}
-              <div>
-                <p className="text-[12px] font-bold tracking-[0.15em] text-slate-400">
-                  LOCAL (ERP)
-                </p>
-                <p className="mt-1 text-12xp font-bold text-amber-300">
-                  {caixaSelecionada.locais.length
-                    ? caixaSelecionada.locais.join(' · ')
-                    : 'Local não informado'}
-                </p>
-              </div>
-
-              {/* Quantidade de unidades de gestão */}
-              <div className="rounded-xl border border-[#263650] bg-[#141f33]/80 px-3 py-2">
-                <p className="text-[9px] font-bold tracking-[0.15em] text-slate-400">
-                  UNIDADES DE GESTÃO
-                </p>
-                <p className="mt-0.5 text-3xl font-extrabold tabular-nums text-white">
-                  {numero(caixaSelecionada.quantidade)}
-                </p>
-                <p className="text-[12px] text-slate-500">
-                  {caixaSelecionada.semPosicao
-                    ? 'caixa sem posição no ERP'
-                    : ''}
-                </p>
-              </div>
+            <div className={estilos.ficha}>
+              <span>Unidades de gestão</span>
+              <strong>{numero(caixaSelecionada.quantidade)}</strong>
+              {caixaSelecionada.semPosicao && <span>caixa sem posição no ERP</span>}
             </div>
-          </div>
+
+            <h3>Código do item</h3>
+            <p>
+              {caixaSelecionada.itens.length
+                ? caixaSelecionada.itens.join(' · ')
+                : 'Não informado'}
+            </p>
+
+            {/* Grupo(s) de item (citg) com a cor correspondente */}
+            <h3>Grupo de item</h3>
+            {caixaSelecionada.grupos.length ? (
+              <div className={estilos.chips}>
+                {caixaSelecionada.grupos.map((grupo) => (
+                  <span key={grupo}>
+                    <i style={{ backgroundColor: corDoGrupo(grupo) }} />
+                    {grupo}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p>Não informado</p>
+            )}
+
+            <h3>Local (ERP)</h3>
+            <p>
+              {caixaSelecionada.locais.length
+                ? caixaSelecionada.locais.join(' · ')
+                : 'Local não informado'}
+            </p>
+          </aside>
         )}
 
-        <footer className="pointer-events-auto flex min-h-8 items-center justify-center border-t border-[#26344d] bg-[#0c1424]/90 px-3 text-[9px] text-slate-100 backdrop-blur-md">
-          <span className="mr-2 inline-block h-2 w-2 rounded-full bg-emerald-400" />
+        <footer className={estilos.fonte}>
           Galpão 3D · Dados provenientes do Infor LN / SQL Server
         </footer>
       </div>
     </main>
+  );
+}
+
+// Card da coluna esquerda, que abre e fecha.
+function CardEstoque({
+  titulo,
+  situacao,
+  tom,
+  children,
+}: {
+  titulo: string;
+  situacao: string;
+  tom: string;
+  children: ReactNode;
+}) {
+  return (
+    <details className={estilos.bloco} open>
+      <summary>
+        <div>
+          <h3>{titulo}</h3>
+          <span data-tom={tom}>{situacao}</span>
+        </div>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+          <path d="M7 10l5 5 5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </summary>
+      {children}
+    </details>
+  );
+}
+
+// Barra de progresso dos cards.
+function Barra({ percentual, rotulo }: { percentual: number; rotulo: string }) {
+  return (
+    <div
+      className={estilos.barra}
+      role="progressbar"
+      aria-label={rotulo}
+      aria-valuenow={percentual}
+      aria-valuemin={0}
+      aria-valuemax={100}
+    >
+      <div style={{ width: `${percentual}%` }}>
+        <span>{percentual}%</span>
+      </div>
+    </div>
   );
 }
