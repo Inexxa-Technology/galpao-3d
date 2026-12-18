@@ -361,7 +361,7 @@ function Prateleira({
               />
             </mesh>
 
-            {/* A base (nível 0) não tem travessa nem reforço: ficariam abaixo do piso. */}
+            {/* A base (nível 0) não tem travessa: ficaria abaixo do piso. */}
             {nivel > 0 && (
               <>
             {[-frenteZ, frenteZ].map((z) => (
@@ -380,27 +380,6 @@ function Prateleira({
                 />
               </mesh>
             ))}
-
-            {/* Reforço diagonal traseiro: fica no lado +z da prateleira, que é o
-                lado voltado para a parede (oposto à câmera inicial), então não
-                atravessa as caixas vistas pela frente. */}
-            <mesh
-              position={[0, y - 0.3, frenteZ - 0.025]}
-              rotation={[
-                0,
-                0,
-                nivel % 2 === 0 ? 0.22 : -0.22,
-              ]}
-            >
-              <boxGeometry args={[largura * 0.72, 0.035, 0.035]} />
-              <meshStandardMaterial
-                key={chaveMaterial}
-                color={CINZA_BARRA}
-                metalness={0.1}
-                roughness={0.32}
-                {...materialApagar}
-              />
-            </mesh>
               </>
             )}
           </group>

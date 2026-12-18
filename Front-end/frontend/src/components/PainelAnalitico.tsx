@@ -2,8 +2,8 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import type { Unidade } from '../services/unidadesService';
-import base from './Galpao3D.module.css';
-import estilos from './PainelAnalitico.module.css';
+import base from './estilosGalpao';
+import estilos from './estilosAnalitico';
 
 type Aba = 'lista' | 'estoque';
 
