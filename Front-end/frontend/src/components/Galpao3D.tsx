@@ -13,7 +13,7 @@ import {
 } from 'three';
 import type { Unidade } from '../services/unidadesService';
 import { apiFetch } from '../services/api';
-import estilos from './Galpao3D.module.css';
+import estilos from './estilosGalpao';
 
 interface PrateleiraConfig {
   nome: string;
@@ -2123,6 +2123,7 @@ export default function Galpao3D({
               <div className={estilos.prateleiras}>
                 {indicadores.ocupacaoPorPrateleira.map((prateleira) => (
                   <button
+                  
                     key={prateleira.nome}
                     type="button"
                     onClick={() => focarPrateleira(prateleira.nome)}

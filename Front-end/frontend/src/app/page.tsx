@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import localFont from 'next/font/local';
 import Galpao3D from '../components/Galpao3D';
-import estilos from '../components/Galpao3D.module.css';
+import estilos from '../components/estilosGalpao';
 import PainelAnalitico from '../components/PainelAnalitico';
 import { apiFetch } from '../services/api';
 import {
