@@ -57,10 +57,6 @@ body {
 }
 *::-webkit-scrollbar-thumb:hover { background: #3a3a3a; }
 
-::selection {
-  background: rgba(255,255,255,0.22);
-  color: #fff;
-}
 
 /* Wordmark PROTECTA em CSS (fallback caso o PNG não esteja em /public) */
 .protecta-wordmark {

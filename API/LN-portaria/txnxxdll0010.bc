@@ -1,0 +1,873 @@
+|******************************************************************************
+|* txnxxdll0010  B61O_a_ext
+|* API Registro de Portaria (Portal da Portaria via ION API Gateway)
+|* 2026-12-08
+|******************************************************************************
+|* Script Type: Library
+|******************************************************************************
+|* Mesmo padrão de txpur.dll0001.alterarDatas:
+|*   - entrada iData (domain ttjson), saída oResult (ref domain ttjson);
+|*   - retorno 0 = ok; < 0 = erro, com a mensagem em dal.set.error.message.
+|*
+|* Tabelas
+|*   txnxa006  Registro de Portaria   _index1 = {chdt}            (PK)
+|*                                    _index2 = {stat, chdt}      (sugerido p/ listagem)
+|*             campos de saída: exdt (utc, data/hora da saída)
+|*                              exby (str 100, quem liberou)
+|*   txnxa007  Notas do Registro      _index1 = {chdt, cnfe}      (PK)
+|*                                    _index2 = {cnfe}            (único)
+|*             campo stat (domínio txgate.stat): acompanha o Fiscal (btnfe100.cdf_frel)
+|*                              at.gate   Em verificação (nota aberta)
+|*                              approved  Aprovada       (nota liberada)
+|*                              rejected  Rejeitada      (material a devolver)
+|*             Atualizado por txnxx.dll0003 (release/reject/reopen.fiscal.entry).
+|*             A capa vira Aprovada quando nenhuma nota está pendente.
+|*   btnfe100  NF-e carregadas        _index4 = {cnfe}  (só leitura aqui)
+|*             cdf_frel (txnxxbtnfefrel): open / released / release.problem / rejected
+|*             cdf_erel (tcyesno): nota já lida na portaria
+|* Domínios
+|*   btnfe.akey   str(44)   Chave de Acesso NF-e
+|*   txdm.plat    str(10)   Placa
+|*   txgate.stat  enum      at.gate   Na Portaria (na linha da nota: em verificação)
+|*                          approved  Aprovado
+|*                          departed  Saiu (liberado pela portaria)
+|*                          rejected  Rejeitado (só na linha da nota: material a devolver)
+|*   (ajuste os nomes acima se forem criados com outros códigos)
+|*
+|* Datas
+|*   Entrada: segundos UTC desde 1970 em texto (ex.: "1796745600"), lidos com
+|*            lval(), como as datas de alterarDatas.
+|*   Saída:   setUtc (ISO 8601) para exibição + "Id" = chdt numérico, que é a
+|*            chave usada pelo portal nas chamadas seguintes.
+|*
+|* chdt é gerado aqui (utc.num(), +1 s se já existir), não pelo portal.
+|* Não há campo de observações nem de data/hora de leitura da NF-e.
+|*
+|* Chave da NF-e (criarRegistro): não se valida tamanho nem dígito verificador,
+|* mas TODAS as chaves são conferidas em btnfe100 antes de gravar qualquer coisa:
+|* precisam existir. Qualquer situação do Fiscal é aceita (aberta = em
+|* verificação, liberada = aprovada, rejeitada = rejeitada: devolver). Cada nota
+|* passa por txnxx.dll0003.release.nfe.on.gate (marca a leitura na portaria e,
+|* se já liberada, confirma na SEFAZ). Se alguma falhar, as leituras já feitas
+|* são desfeitas (txnxx.dll0003.undo.release.nfe.on.gate) e o registro é apagado.
+|* Por fim a capa é reavaliada (txnxx.dll0003.close.gate.cover): sem nota
+|* pendente, já fica Aprovada. Uma chave não pode repetir (índice único em
+|* txnxa007.cnfe).
+|* A aprovação é automática (sem função aprovarRegistro): quem a faz é o Fiscal,
+|* em txnxx.dll0003.release/reject/reopen.fiscal.entry.
+|******************************************************************************
+
+#pragma used dll ottwebodata_api
+#pragma used dll otxnxxdll0003
+
+#include <bic_dam>
+#include <bic_json>
+
+table	ttxnxa006
+table	ttxnxa007
+table	tbtnfe100
+
+
+|******************************************************************************
+|* criarRegistro
+|* Cria o registro de portaria (stat = Na Portaria) e as notas numa única
+|* transação.
+|*
+|* iData:
+|*   { "Motorista": "João da Silva", "Placa": "ABC1D23",
+|*     "RegistradoPor": "portaria@cliente.com",
+|*     "Notas": [ { "Chave": "3526..." }, ... ] }
+|* oResult: registro completo (ver monta.registro)
+|******************************************************************************
+function extern long txnxx.dll0010.criarRegistro(	domain ttjson iData,
+							ref domain ttjson oResult)
+{
+	domain	ttjson	l.dados
+	domain	ttjson	l.notas
+	domain	ttjson	l.nota
+	domain	btnfe.akey	l.chave
+	string	l.motorista(60) mb
+	string	l.placa(10)
+	string	l.usuario(100)
+	long	l.ret, l.err, i
+	long	l.chdt, l.chdt.existente
+	long	l.situacao, l.errid
+	domain	tcmcs.str999m	l.msg
+
+	tt.init.vars(	l.dados,
+			l.notas,
+			l.nota,
+			l.chave,
+			l.motorista,
+			l.placa,
+			l.usuario,
+			l.ret,
+			l.err,
+			i,
+			l.chdt,
+			l.chdt.existente,
+			l.situacao,
+			l.errid,
+			l.msg)
+
+	l.dados = dados.entrada(iData)
+
+	l.ret = OData.ComplexValue.getString(l.dados, "Motorista", l.motorista)
+	l.ret = OData.ComplexValue.getString(l.dados, "Placa", l.placa)
+	l.ret = OData.ComplexValue.getString(l.dados, "RegistradoPor", l.usuario)
+	l.ret = OData.ComplexValue.getCollection(l.dados, "Notas", l.notas)
+
+	if isspace(l.motorista) then
+		dal.set.error.message("@Informe o nome do motorista.")
+		return(-12)
+	endif
+
+	if isspace(l.placa) then
+		dal.set.error.message("@Informe a placa.")
+		return(-12)
+	endif
+
+	if isspace(l.usuario) then
+		dal.set.error.message("@Informe o usuário que registrou (RegistradoPor).")
+		return(-12)
+	endif
+
+	if Json.count(l.notas) = 0 then
+		dal.set.error.message("@Informe ao menos uma NF-e.")
+		return(-12)
+	endif
+
+	| Confere todas as notas ANTES de gravar qualquer coisa: precisam existir em
+	| btnfe100 (digitada errada ou ainda não importada). Aberta e rejeitada entram.
+	for i = 1 to Json.count(l.notas)
+		l.nota = Json.at(l.notas, i)
+		l.chave = ""
+		l.ret = OData.ComplexValue.getString(l.nota, "Chave", l.chave)
+
+		if situacao.nota(l.chave) = 9 then
+			dal.set.error.message("@NF-e " & trim$(l.chave) &
+				" não encontrada no sistema. Confira a chave digitada ou aguarde a importação.")
+			return(-12)
+		endif
+	endfor
+
+	db.retry.point()
+
+	l.chdt = proximo.chdt()
+
+	dal.new.object("txnxa006")
+	dal.set.field("txnxa006.chdt", l.chdt)
+	dal.set.field("txnxa006.stat", txgate.stat.at.gate)
+	dal.set.field("txnxa006.drnm", trim$(l.motorista))
+	dal.set.field("txnxa006.plat", toupper$(trim$(l.placa)))
+	dal.set.field("txnxa006.chby", trim$(l.usuario))
+	dal.set.field("txnxa006.apdt", 0)
+	dal.set.field("txnxa006.apby", "")
+	dal.set.field("txnxa006.exdt", 0)
+	dal.set.field("txnxa006.exby", "")
+	l.err = dal.save.object("txnxa006")
+	if l.err <> 0 then
+		abort.transaction()
+		dal.set.error.message("@Já existe um registro de portaria neste segundo. Tente novamente.")
+		return(-12)
+	endif
+
+	for i = 1 to Json.count(l.notas)
+		l.nota = Json.at(l.notas, i)
+
+		l.chave = ""
+		l.ret = OData.ComplexValue.getString(l.nota, "Chave", l.chave)
+
+		| Também pega chave repetida no próprio payload: a nota inserida
+		| acima já é visível para esta sessão.
+		if chave.ja.registrada(l.chave, l.chdt.existente) then
+			abort.transaction()
+			dal.set.error.message("@NF-e " & trim$(l.chave) &
+				" já está vinculada a outro registro de portaria.")
+			return(-12)
+		endif
+
+		dal.new.object("txnxa007")
+		dal.set.field("txnxa007.chdt", l.chdt)
+		dal.set.field("txnxa007.cnfe", l.chave)
+		on case situacao.nota(l.chave)
+		case 0:
+			dal.set.field("txnxa007.stat", txgate.stat.approved)
+			break
+		case 3:
+			dal.set.field("txnxa007.stat", txgate.stat.rejected)
+			break
+		default:
+			dal.set.field("txnxa007.stat", txgate.stat.at.gate)
+		endcase
+		l.err = dal.save.object("txnxa007")
+		if l.err <> 0 then
+			abort.transaction()
+			dal.set.error.message("@Erro ao gravar a NF-e " & trim$(l.chave) &
+				" (" & str$(l.err) & ").")
+			return(-12)
+		endif
+	endfor
+
+	commit.transaction()
+
+	| Marca a leitura de cada nota na portaria (a função de btnfe100 abre e
+	| fecha a própria transação, por isso só roda depois do commit acima).
+	for i = 1 to Json.count(l.notas)
+		l.nota = Json.at(l.notas, i)
+		l.chave = ""
+		l.ret = OData.ComplexValue.getString(l.nota, "Chave", l.chave)
+
+		l.errid = 0
+		l.msg = ""
+		l.ret = txnxx.dll0003.release.nfe.on.gate(l.chave, l.msg, l.errid)
+		if l.errid <> 0 then
+			| Desfaz as notas já liberadas e apaga o registro.
+			l.ret = desfaz.liberacoes(l.notas, i - 1, l.msg)
+			l.ret = apaga.registro(l.chdt)
+			dal.set.error.message("@NF-e " & trim$(l.chave) & ": " & trim$(l.msg))
+			return(-12)
+		endif
+	endfor
+
+	| Se todas as notas já estavam verificadas pelo Fiscal, o caminhão já pode sair.
+	| Falha aqui não derruba o registro: a capa é reavaliada na próxima mudança do Fiscal.
+	l.ret = txnxx.dll0003.close.gate.cover(l.chdt, "Sistema", l.msg)
+
+	oResult = registro.por.chdt(l.chdt)
+
+	return(0)
+}
+
+
+|******************************************************************************
+|* removerRegistro
+|* Apaga um registro criado errado (e suas notas), enquanto o caminhão não saiu
+|* (Na Portaria ou Aprovado: se todas as notas já estavam verificadas, o registro
+|* já nasce Aprovado).
+|* Desfaz antes a leitura de cada nota em btnfe100
+|* (txnxx.dll0003.undo.release.nfe.on.gate). Atenção: isso não desfaz a
+|* confirmação (210200) já enviada à SEFAZ pela liberação.
+|*
+|* iData:   { "Id": "1796745600" }
+|* oResult: { "Removido": true }
+|******************************************************************************
+function extern long txnxx.dll0010.removerRegistro(	domain ttjson iData,
+							ref domain ttjson oResult)
+{
+	domain	ttjson	l.dados
+	domain	ttjson	l.notas
+	domain	ttjson	l.nota
+	domain	tcmcs.str999m	l.msg
+	string	l.data(50)
+	long	l.ret, l.chdt, l.errid
+
+	tt.init.vars(	l.dados,
+			l.notas,
+			l.nota,
+			l.msg,
+			l.data,
+			l.ret,
+			l.chdt,
+			l.errid)
+
+	l.dados = dados.entrada(iData)
+	l.ret = OData.ComplexValue.getString(l.dados, "Id", l.data)
+	l.chdt = lval(l.data)
+
+	if l.chdt <= 0 then
+		dal.set.error.message("@Id do registro de portaria inválido.")
+		return(-12)
+	endif
+
+	select	txnxa006.stat
+	from	txnxa006
+	where	txnxa006._index1 = {:l.chdt}
+	as set with 1 rows
+	selectdo
+		if txnxa006.stat = txgate.stat.departed then
+			dal.set.error.message("@Só é possível remover registros de caminhões que ainda não saíram.")
+			return(-12)
+		endif
+	selectempty
+		dal.set.error.message("@Registro de portaria não encontrado.")
+		return(-12)
+	endselect
+
+	| Guarda as chaves antes: a função de desfazer abre/fecha transações.
+	l.notas = OData.Collection.new()
+	select	txnxa007.cnfe
+	from	txnxa007
+	where	txnxa007._index1 = {:l.chdt}
+	selectdo
+		l.nota = OData.ComplexValue.new()
+		l.ret = OData.ComplexValue.setString(l.nota, "Chave", trim$(txnxa007.cnfe))
+		l.ret = OData.Collection.add(l.notas, l.nota)
+	endselect
+
+	l.errid = desfaz.liberacoes(l.notas, Json.count(l.notas), l.msg)
+	if l.errid <> 0 then
+		dal.set.error.message("@Não foi possível desfazer a leitura das notas: " & trim$(l.msg))
+		return(-12)
+	endif
+
+	if apaga.registro(l.chdt) <> 0 then
+		dal.set.error.message("@Não foi possível remover o registro (ele pode ter sido aprovado ou alterado).")
+		return(-12)
+	endif
+
+	oResult = OData.ComplexValue.new()
+	l.ret = OData.ComplexValue.setBoolean(oResult, "Removido", true)
+
+	return(0)
+}
+
+
+|******************************************************************************
+|* liberarSaida
+|* A portaria liberou a saída do caminhão: só para registros aprovados.
+|* stat = Saiu, exdt = agora, exby = usuário.
+|*
+|* iData:   { "Id": "1796745600", "LiberadoPor": "portaria@cliente.com" }
+|* oResult: registro completo
+|******************************************************************************
+function extern long txnxx.dll0010.liberarSaida(	domain ttjson iData,
+							ref domain ttjson oResult)
+{
+	domain	ttjson	l.dados
+	string	l.data(50)
+	string	l.usuario(100)
+	long	l.ret, l.err, l.chdt
+
+	tt.init.vars(	l.dados,
+			l.data,
+			l.usuario,
+			l.ret,
+			l.err,
+			l.chdt)
+
+	l.dados = dados.entrada(iData)
+
+	l.ret = OData.ComplexValue.getString(l.dados, "Id", l.data)
+	l.ret = OData.ComplexValue.getString(l.dados, "LiberadoPor", l.usuario)
+	l.chdt = lval(l.data)
+
+	if l.chdt <= 0 then
+		dal.set.error.message("@Id do registro de portaria inválido.")
+		return(-12)
+	endif
+
+	if isspace(l.usuario) then
+		dal.set.error.message("@Informe o usuário que liberou a saída (LiberadoPor).")
+		return(-12)
+	endif
+
+	db.retry.point()
+
+	select	txnxa006.*
+	from	txnxa006 for update
+	where	txnxa006._index1 = {:l.chdt}
+	selectdo
+		on case txnxa006.stat
+		case txgate.stat.approved:
+			break
+		case txgate.stat.departed:
+			abort.transaction()
+			dal.set.error.message("@A saída deste caminhão já foi liberada.")
+			return(-12)
+		default:
+			abort.transaction()
+			dal.set.error.message("@Este registro ainda não foi aprovado: o caminhão não pode sair.")
+			return(-12)
+		endcase
+
+		dal.change.object("txnxa006")
+		dal.set.field("txnxa006.stat", txgate.stat.departed)
+		dal.set.field("txnxa006.exdt", utc.num())
+		dal.set.field("txnxa006.exby", trim$(l.usuario))
+		l.err = dal.save.object("txnxa006")
+		if l.err <> 0 then
+			abort.transaction()
+			dal.set.error.message("@Erro ao liberar a saída do registro de portaria.")
+			return(-12)
+		endif
+		commit.transaction()
+	selectempty
+		dal.set.error.message("@Registro de portaria não encontrado.")
+		return(-12)
+	endselect
+
+	oResult = registro.por.chdt(l.chdt)
+
+	return(0)
+}
+
+
+|******************************************************************************
+|* obterRegistro
+|* iData:   { "Id": "1796745600" }
+|* oResult: registro completo + "Encontrado": true, ou só "Encontrado": false
+|******************************************************************************
+function extern long txnxx.dll0010.obterRegistro(	domain ttjson iData,
+							ref domain ttjson oResult)
+{
+	string	l.data(50)
+	domain	ttjson	l.dados
+	long	l.ret, l.chdt
+
+	tt.init.vars(	l.data,
+			l.dados,
+			l.ret,
+			l.chdt)
+
+	| Na API publicada o parâmetro deste GET se chama "Id" (tipo complexo):
+	| iData = { "Id": { "Id": "1796745600" } }
+	l.dados = 0
+	l.ret = OData.ComplexValue.getComplexValue(iData, "Id", l.dados)
+	if l.ret <> 0 or l.dados = 0 then
+		l.dados = iData
+	endif
+	l.ret = OData.ComplexValue.getString(l.dados, "Id", l.data)
+	l.chdt = lval(l.data)
+
+	select	txnxa006.*
+	from	txnxa006
+	where	txnxa006._index1 = {:l.chdt}
+	as set with 1 rows
+	selectdo
+		oResult = monta.registro()
+		l.ret = OData.ComplexValue.setBoolean(oResult, "Encontrado", true)
+	selectempty
+		oResult = OData.ComplexValue.new()
+		l.ret = OData.ComplexValue.setBoolean(oResult, "Encontrado", false)
+	endselect
+
+	return(0)
+}
+
+
+|******************************************************************************
+|* listarRegistros
+|* Lista da portaria.
+|*
+|* iData:
+|*   { "SomentePendentes": "0",          "1" = só Na Portaria (tela de aprovação)
+|*     "AprovadosDesde": "1796700000" }  aprovados com apdt >= este instante
+|* Registros com saída liberada (stat = Saiu) nunca entram na lista.
+|* oResult: coleção de registros, mais recentes primeiro
+|******************************************************************************
+function extern long txnxx.dll0010.listarRegistros(	domain ttjson iData,
+							ref domain ttjson oResult)
+{
+	domain	ttjson	l.item, l.dados
+	string	l.data(50)
+	long	l.ret, l.pendentes, l.desde
+
+	tt.init.vars(	l.item,
+			l.dados,
+			l.data,
+			l.ret,
+			l.pendentes,
+			l.desde)
+
+	l.dados = dados.entrada(iData)
+	l.ret = OData.ComplexValue.getString(l.dados, "SomentePendentes", l.data)
+	l.pendentes = lval(l.data)
+
+	l.data = ""
+	l.ret = OData.ComplexValue.getString(l.dados, "AprovadosDesde", l.data)
+	l.desde = lval(l.data)
+	if l.desde <= 0 then
+		l.desde = utc.num() - 12 * 3600
+	endif
+
+	oResult = OData.Collection.new()
+
+	select	txnxa006.*
+	from	txnxa006
+	where	txnxa006.stat = txgate.stat.at.gate
+	or	(	:l.pendentes = 0
+		and	txnxa006.stat = txgate.stat.approved
+		and	txnxa006.apdt >= :l.desde )
+	order by txnxa006._index1 desc
+	selectdo
+		l.item = monta.registro()
+		l.ret = OData.Collection.add(oResult, l.item)
+	endselect
+
+	return(0)
+}
+
+
+|******************************************************************************
+|* listarNotas
+|* Notas do sistema prontas para ler na portaria (para a tela escolher uma
+|* em vez de digitar a chave): liberadas pelo Fiscal e ainda não lidas.
+|*
+|* iData:   { "Pular": "0", "Quantidade": "11" }   (paginação por deslocamento)
+|* oResult: coleção { Chave, Cnpj, RazaoSocial, Numero, Data_Hora_Saida },
+|*          mais recentes primeiro
+|******************************************************************************
+function extern long txnxx.dll0010.listarNotas(	domain ttjson iData,
+						ref domain ttjson oResult)
+{
+	domain	ttjson	l.dados, l.item
+	string	l.data(50)
+	string	l.razao(60) mb
+	long	l.ret, l.pular, l.qtd, l.limite, l.n
+
+	tt.init.vars(	l.dados,
+			l.item,
+			l.data,
+			l.razao,
+			l.ret,
+			l.pular,
+			l.qtd,
+			l.limite,
+			l.n)
+
+	l.dados = dados.entrada(iData)
+
+	l.ret = OData.ComplexValue.getString(l.dados, "Pular", l.data)
+	l.pular = lval(l.data)
+	if l.pular < 0 then
+		l.pular = 0
+	endif
+
+	l.data = ""
+	l.ret = OData.ComplexValue.getString(l.dados, "Quantidade", l.data)
+	l.qtd = lval(l.data)
+	if l.qtd <= 0 then
+		l.qtd = 20
+	endif
+	if l.qtd > 101 then
+		l.qtd = 101
+	endif
+
+	l.limite = l.pular + l.qtd
+	l.n = 0
+	oResult = OData.Collection.new()
+
+	select	btnfe100.cnfe, btnfe100.fovn, btnfe100.fids, btnfe100.docn, btnfe100.oudt
+	from	btnfe100
+	where	btnfe100.cdf_erel = tcyesno.no
+	and	btnfe100.frec = " "
+	and	(	btnfe100.cdf_frel = txnxxbtnfefrel.released
+		or	btnfe100.cdf_frel = txnxxbtnfefrel.release.problem )
+	order by btnfe100.oudt desc, btnfe100.cnfe
+	as set with :l.limite rows
+	selectdo
+		l.n = l.n + 1
+		if l.n > l.pular then
+			l.item = OData.ComplexValue.new()
+			l.razao = trim$(btnfe100.fids)
+			l.ret = OData.ComplexValue.setString(l.item, "Chave", trim$(btnfe100.cnfe))
+			l.ret = OData.ComplexValue.setString(l.item, "Cnpj", trim$(btnfe100.fovn))
+			l.ret = OData.ComplexValue.setString(l.item, "RazaoSocial", l.razao)
+			l.ret = OData.ComplexValue.setString(l.item, "Numero", trim$(str$(btnfe100.docn)))
+			if btnfe100.oudt > 0 then
+				l.ret = OData.ComplexValue.setUtc(l.item, "Data_Hora_Saida", btnfe100.oudt)
+			endif
+			l.ret = OData.Collection.add(oResult, l.item)
+		endif
+	endselect
+
+	return(0)
+}
+
+
+|******************************************************************************
+|* Funções internas
+|******************************************************************************
+
+|* Situação da nota em btnfe100 (btnfe100.cdf_frel):
+|*   0 = liberada (released / release.problem), 1 = aberta (em verificação),
+|*   3 = rejeitada, 9 = não encontrada.
+function long situacao.nota(domain btnfe.akey i.chave)
+{
+	long	l.ret
+
+	tt.init.vars(	l.ret)
+
+	l.ret = 9
+
+	select	btnfe100.cnfe, btnfe100.cdf_frel
+	from	btnfe100
+	where	btnfe100._index4 = {:i.chave}
+	as set with 1 rows
+	selectdo
+		if btnfe100.cdf_frel = txnxxbtnfefrel.open then
+			l.ret = 1
+		else
+			if btnfe100.cdf_frel = txnxxbtnfefrel.rejected then
+				l.ret = 3
+			else
+				l.ret = 0
+			endif
+		endif
+	endselect
+
+	return(l.ret)
+}
+
+|* Número da nota (btnfe100.docn) a partir da chave; vazio se não achar.
+function domain btdocn nota.numero(domain btnfe.akey i.chave)
+{
+	domain	btdocn	l.numero
+
+	tt.init.vars(l.numero)
+
+	select	btnfe100.cnfe, btnfe100.docn
+	from	btnfe100
+	where	btnfe100._index4 = {:i.chave}
+	as set with 1 rows
+	selectdo
+		l.numero = btnfe100.docn
+	endselect
+
+	return(l.numero)
+}
+
+|* Desfaz a leitura na portaria (btnfe100.cdf_erel) das primeiras i.ate notas da
+|* coleção { "Chave" }. Para no primeiro erro e devolve o error.id (0 = ok).
+function long desfaz.liberacoes(	domain ttjson i.notas,
+					long i.ate,
+					ref domain tcmcs.str999m o.msg)
+{
+	domain	ttjson	l.nota
+	domain	btnfe.akey	l.chave
+	long	l.ret, l.errid, i
+
+	tt.init.vars(	l.nota,
+			l.chave,
+			l.ret,
+			l.errid,
+			i)
+
+	for i = 1 to i.ate
+		l.nota = Json.at(i.notas, i)
+		l.chave = ""
+		l.ret = OData.ComplexValue.getString(l.nota, "Chave", l.chave)
+
+		l.errid = 0
+		l.ret = txnxx.dll0003.undo.release.nfe.on.gate(l.chave, o.msg, l.errid)
+		if l.errid <> 0 then
+			return(l.errid)
+		endif
+	endfor
+
+	return(0)
+}
+
+|* Apaga o registro e as notas (txnxa007 primeiro), só se o caminhão ainda não saiu.
+function long apaga.registro(long i.chdt)
+{
+	long	l.err
+
+	tt.init.vars(	l.err)
+
+	db.retry.point()
+
+	select	txnxa006.*
+	from	txnxa006 for update
+	where	txnxa006._index1 = {:i.chdt}
+	selectdo
+		if txnxa006.stat = txgate.stat.departed then
+			abort.transaction()
+			return(-1)
+		endif
+
+		select	txnxa007.*
+		from	txnxa007 for update
+		where	txnxa007._index1 = {:i.chdt}
+		selectdo
+			l.err = dal.destroy.object("txnxa007")
+			if l.err <> 0 then
+				abort.transaction()
+				return(l.err)
+			endif
+		endselect
+
+		l.err = dal.destroy.object("txnxa006")
+		if l.err <> 0 then
+			abort.transaction()
+			return(l.err)
+		endif
+		commit.transaction()
+	selectempty
+		abort.transaction()
+		return(-1)
+	endselect
+
+	return(0)
+}
+
+|* O corpo chega como { "Data": { ...campos... } }: devolve o objeto de dentro de "Data".
+|* Se não houver "Data", devolve o próprio iData (campos direto na raiz).
+function long dados.entrada(domain ttjson i.raw)
+{
+	domain	ttjson	l.dados
+	long	l.ret
+
+	tt.init.vars(	l.dados,
+			l.ret)
+
+	l.dados = 0
+	l.ret = OData.ComplexValue.getComplexValue(i.raw, "Data", l.dados)
+	if l.ret <> 0 or l.dados = 0 then
+		l.dados = i.raw
+	endif
+
+	return(l.dados)
+}
+
+|* Relê o registro e monta o JSON. Necessário depois de gravar via dal.save.object,
+|* porque o buffer de txnxa006 não é garantido de refletir o que o DAL gravou.
+function long registro.por.chdt(long i.chdt)
+{
+	long	l.item
+
+	tt.init.vars(	l.item)
+
+	l.item = 0
+
+	select	txnxa006.*
+	from	txnxa006
+	where	txnxa006._index1 = {:i.chdt}
+	as set with 1 rows
+	selectdo
+		l.item = monta.registro()
+	endselect
+
+	return(l.item)
+}
+
+|* Monta o JSON do registro que está no buffer de txnxa006, com as notas.
+function long monta.registro()
+{
+	domain	ttjson	l.item
+	domain	ttjson	l.notas
+	string	l.motorista(60) mb
+	domain	ttjson	l.nota
+	domain	btdocn	l.numero
+	string	l.numero.txt(30)
+	long	l.ret, l.status, l.status.nota
+
+	tt.init.vars(	l.item,
+			l.notas,
+			l.motorista,
+			l.nota,
+			l.numero,
+			l.numero.txt,
+			l.ret,
+			l.status,
+			l.status.nota)
+
+	l.item = OData.ComplexValue.new()
+
+	l.ret = OData.ComplexValue.setLong(l.item, "Id", txnxa006.chdt)
+	l.ret = OData.ComplexValue.setUtc(l.item, "Data_Hora_Registro", txnxa006.chdt)
+	| Mapeamento explícito: o valor numérico do enum no LN não é 1/2/3.
+	on case txnxa006.stat
+	case txgate.stat.approved:
+		l.status = 2
+		break
+	case txgate.stat.departed:
+		l.status = 4
+		break
+	default:
+		l.status = 1
+	endcase
+	l.ret = OData.ComplexValue.setLong(l.item, "Status", l.status)
+	l.motorista = trim$(txnxa006.drnm)
+	l.ret = OData.ComplexValue.setString(l.item, "Motorista", l.motorista)
+	l.ret = OData.ComplexValue.setString(l.item, "Placa", trim$(txnxa006.plat))
+	l.ret = OData.ComplexValue.setString(l.item, "RegistradoPor", trim$(txnxa006.chby))
+
+	if txnxa006.apdt > 0 then
+		l.ret = OData.ComplexValue.setUtc(l.item, "Data_Hora_Aprovacao", txnxa006.apdt)
+		l.ret = OData.ComplexValue.setString(l.item, "AprovadoPor", trim$(txnxa006.apby))
+	endif
+
+	if txnxa006.exdt > 0 then
+		l.ret = OData.ComplexValue.setUtc(l.item, "Data_Hora_Saida", txnxa006.exdt)
+		l.ret = OData.ComplexValue.setString(l.item, "LiberadoPor", trim$(txnxa006.exby))
+	endif
+
+	l.notas = OData.Collection.new()
+
+	select	txnxa007.*
+	from	txnxa007
+	where	txnxa007._index1 = {:txnxa006.chdt}
+	order by txnxa007._index1
+	selectdo
+		l.nota = OData.ComplexValue.new()
+		l.ret = OData.ComplexValue.setString(l.nota, "Chave", trim$(txnxa007.cnfe))
+		l.numero = nota.numero(txnxa007.cnfe)
+		| Se btdocn for string no seu LN, troque por trim$(l.numero).
+		l.numero.txt = trim$(str$(l.numero))
+		l.ret = OData.ComplexValue.setString(l.nota, "Numero", l.numero.txt)
+		| Mapeamento explícito (o ordinal do enum não é 1/2/3).
+		on case txnxa007.stat
+		case txgate.stat.approved:
+			l.status.nota = 2
+			break
+		case txgate.stat.rejected:
+			l.status.nota = 3
+			break
+		default:
+			l.status.nota = 1
+		endcase
+		l.ret = OData.ComplexValue.setLong(l.nota, "Status", l.status.nota)
+		l.ret = OData.Collection.add(l.notas, l.nota)
+	endselect
+
+	l.ret = OData.ComplexValue.setCollection(l.item, "Notas", l.notas)
+
+	return(l.item)
+}
+
+|* chdt livre: agora em UTC; se já existir registro neste segundo, avança 1 s.
+function long proximo.chdt()
+{
+	long	l.chdt
+	boolean	l.livre
+
+	tt.init.vars(	l.chdt,
+			l.livre)
+
+	l.chdt = utc.num()
+	l.livre = false
+
+	while not l.livre
+		select	txnxa006.chdt
+		from	txnxa006
+		where	txnxa006._index1 = {:l.chdt}
+		as set with 1 rows
+		selectdo
+			l.chdt = l.chdt + 1
+		selectempty
+			l.livre = true
+		endselect
+	endwhile
+
+	return(l.chdt)
+}
+
+|* Verifica se a chave já existe em txnxa007 (índice único em cnfe).
+function boolean chave.ja.registrada(	domain btnfe.akey i.chave,
+					ref long o.chdt)
+{
+	o.chdt = 0
+
+	select	txnxa007.chdt
+	from	txnxa007
+	where	txnxa007.cnfe = {:i.chave}
+	as set with 1 rows
+	selectdo
+		o.chdt = txnxa007.chdt
+		return(true)
+	endselect
+
+	return(false)
+}

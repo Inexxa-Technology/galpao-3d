@@ -18,6 +18,10 @@ app.use(cors({ origin: 'http://localhost:3000' }));
 app.use(express.json());
 
 function autenticar(req, res, next) {
+    // TEMPORÁRIO (testes do menu): login desativado. Remover estas 2 linhas para reativar.
+    req.usuario = { isAdmin: false };
+    return next();
+
     const token = req.headers.authorization?.split(' ')[1];
 
     try {

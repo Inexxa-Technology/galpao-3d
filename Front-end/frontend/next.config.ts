@@ -6,7 +6,9 @@ const nextConfig: NextConfig = {
 
   turbopack: {
     rules: {
-      "*.css": {
+      // Só o CSS global passa pelo Tailwind. Com "*.css" os *.module.css
+      // perdiam o escopo e as classes viravam "undefined".
+      "globals.css": {
         loaders: ["@tailwindcss/turbopack"],
         as: "*.css",
       },

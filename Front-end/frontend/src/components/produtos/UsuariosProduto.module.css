@@ -1,0 +1,60 @@
+.tela {
+  height: 100%; overflow: auto; padding: 28px 32px; background: #eef1ee;
+  color: #17191c; font-size: 13px;
+}
+.tela h1, .tela h2, .tela p { margin: 0; }
+.tela button, .tela input, .tela select { font: inherit; }
+
+.cabecalho { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+.cabecalho h1 { font-size: 22px; font-weight: 600; }
+.cabecalho p { color: #5f6468; margin-top: 2px; }
+
+.cartao { background: #f6f8f5; border-radius: 16px; padding: 8px 16px; overflow-x: auto; }
+.tabela { width: 100%; border-collapse: collapse; }
+.tabela th { text-align: left; font-weight: 500; color: #5f6468; padding: 10px 8px; }
+.tabela td { padding: 12px 8px; border-top: 1px solid rgba(23, 25, 28, 0.08); }
+.inativo td { opacity: 0.5; }
+.acoes { text-align: right; white-space: nowrap; }
+.acoes button {
+  border: 0; background: none; color: #1f57d6; cursor: pointer; padding: 4px 8px; border-radius: 6px;
+}
+.acoes button:hover { background: #e2e4e3; }
+
+.selo { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 500; background: #e2e4e3; }
+.superadmin { background: #183880; color: #fff; }
+.admin_cliente { background: #88b9fb; color: #10285e; }
+.usuario { background: #e2e4e3; color: #17191c; }
+
+.primario {
+  border: 0; border-radius: 10px; padding: 9px 16px; background: #3874fc; color: #fff; cursor: pointer;
+}
+.primario:disabled { opacity: 0.5; cursor: default; }
+
+.fundo {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); z-index: 50;
+  display: flex; align-items: center; justify-content: center;
+}
+.modal {
+  width: min(460px, 92vw); max-height: 90vh; overflow: auto; background: #f6f8f5;
+  border-radius: 16px; padding: 24px; display: flex; flex-direction: column; gap: 14px;
+}
+.modal h2 { font-size: 18px; }
+.modal label { display: flex; flex-direction: column; gap: 4px; color: #5f6468; }
+.modal input:not([type='checkbox']), .modal select {
+  padding: 9px 10px; border: 1px solid rgba(23, 25, 28, 0.15); border-radius: 8px;
+  background: #fff; color: #17191c;
+}
+.modal fieldset { border: 1px solid rgba(23, 25, 28, 0.12); border-radius: 10px; padding: 12px; margin: 0; }
+.modal legend { padding: 0 6px; color: #5f6468; }
+.grupo { display: flex; flex-direction: column; gap: 6px; }
+.check { flex-direction: row !important; align-items: center; gap: 8px !important; color: #17191c !important; }
+.dica { color: #5f6468; }
+.rodape { display: flex; justify-content: flex-end; gap: 8px; }
+.rodape button:not(.primario) { border: 0; background: #e2e4e3; border-radius: 10px; padding: 9px 16px; cursor: pointer; }
+
+.cabecalho > div:first-child { margin-right: auto; }
+.cabecalho { gap: 12px; }
+.cabecalho select {
+  padding: 9px 10px; border: 1px solid rgba(23, 25, 28, 0.15); border-radius: 8px;
+  background: #fff; color: #17191c;
+}

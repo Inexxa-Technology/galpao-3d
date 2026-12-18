@@ -1,0 +1,15 @@
+html { font-size: 15px; }
+@media (min-width: 768px) { html { font-size: 16px; } }
+
+.placa {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+
+/* Resumo de validação sem erros: o ASP.NET gera a div mesmo vazia; esconde para não aparecer barra vermelha. */
+.validation-summary-valid {
+    display: none;
+}

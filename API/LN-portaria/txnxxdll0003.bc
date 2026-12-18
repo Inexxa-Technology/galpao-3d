@@ -1,0 +1,4619 @@
+|******************************************************************************
+|* txnxxdll0003  B61O_a_ext
+|* Fiscal Operations
+|* ren.bor
+|* 2026-03-12 [04:30]
+|******************************************************************************
+|* nxxsol000012
+|* wen.gui
+|* 2026-04-09 [09:23]
+|* 1 - Ajustar a função _txnxx.dll0003.save.nfe.message.log para deixar de
+|* salvar na btnfe111 e salvar na txnfa001
+|* 2 - Ajustando a verificação de ordem de compra
+|*
+|* NXXSOL000267
+|* lui.bar
+|* 2026-11-10
+|* Adicionar envio para aprovação
+|******************************************************************************
+|* Script Type: Library
+|******************************************************************************
+|* Tables
+|*** TD
+	table	ttdipu001	|* Item - Purchase
+|*** TC
+	table	ttcibd004	|* Item Codes by Item Code System
+	table	ttcibd999	|* Item Base Data Parameters
+	table	ttccom100	|* Business Partners
+|*** BT
+	table	tbtnfe000	|* Electronic Invoice Parameters
+	table	tbtnfe100	|* NFe XML
+	table	tbtnfe105	|* NFe XML Addresses
+	table	tbtcom130	|* Address
+	table	tbtibd001	|* Item
+	table	tbtrec200
+
+|*** TD
+	table	ttdpur400	|* Purchase Orders
+	table	ttdpur401	|* Purchase Order Lines
+
+|*** TX
+	table	ttxnom001	|* Tabela de parâmetros de APIs
+	table	ttxnom002	|* Urls Adicionais Parâmetros de API
+
+	table	ttxnxa004	|* Nfe XML Approval		|#NXXSOL000267.sn
+	table	ttxnxa005	|* Linhas de ordem de compra por XML de NFe
+								|#NXXSOL000267.en
+
+	table	ttxnxa006	|* Registro de Portaria (Portal da Portaria)
+	table	ttxnxa007	|* Notas do Registro de Portaria
+|*****************************************************************************
+#pragma used dll obrextqryapi
+#include <bic_dam>
+#include <bic_httpclt>
+#include <bic_json>
+#include <bic_http>
+#include <bic_desktop>
+#pragma used dll owhextinhapi
+#pragma used dll otcextextapi
+#pragma used dll owhextinrapi
+#pragma used dll owhextwmdapi
+#pragma used dll otxnxxdll0001
+#pragma used dll obtextrecapi
+
+|******************************************************************************
+|* Fiscal x Portaria
+|* A situação de cada nota no registro de portaria (txnxa007.stat) acompanha o
+|* Fiscal (btnfe100.cdf_frel), com o enum txgate.stat: aberta = at.gate (em
+|* verificação), liberada = approved, rejeitada = rejected. Quando nenhuma nota do registro está pendente,
+|* a capa (txnxa006.stat) vira Aprovada e o caminhão pode sair; se o Fiscal
+|* reabrir uma nota, a linha volta a at.gate e a capa volta a Na Portaria
+|* (se o caminhão ainda não saiu).
+|* A confirmação da operação na SEFAZ (210200) é enviada quando a nota está
+|* liberada E já foi lida na portaria: na leitura, se já estava liberada, ou na
+|* liberação do Fiscal, se foi lida ainda aberta.
+|******************************************************************************
+function extern long txnxx.dll0003.release.fiscal.entry(
+	domain btorno p.fire,
+	ref domain tcmcs.str999m error.message,
+	ref long error.id)
+{
+	table tbtnfe100
+
+	select *
+	from btnfe100
+	where fire = :p.fire
+	  and cdf_frel = txnxxbtnfefrel.open
+	selectdo
+		txnxxdll0003.check.fiscal.doc.divergences(p.fire, error.message, error.id)
+		if error.id <> 0 then
+			return(error.id)
+		endif
+	endselect
+
+	db.retry.point()
+	select *
+	from btnfe100 for update
+	where fire = :p.fire
+	  and cdf_frel = txnxxbtnfefrel.open
+	selectdo
+		|if btnfe100.errl = btyesno.yes then
+		|	error.id = 1
+		|	error.message = "Nota fiscal com divergencias."
+		|	return(error.id)
+		|endif
+
+		error.id = dal.change.object("btnfe100")
+		if error.id <> 0 then
+			abort.transaction()
+			dal.get.error.message(error.message)
+			return(error.id)
+                endif
+                if btnfe100.errl = btyesno.no then
+                	dal.set.field("btnfe100.cdf_frel", txnxxbtnfefrel.released)
+                else
+                	dal.set.field("btnfe100.cdf_frel", txnxxbtnfefrel.release.problem)
+                endif
+                dal.set.field("btnfe100.cdf_fred", utc.num())
+                dal.set.field("btnfe100.cdf_freu", logname$)
+                error.id = dal.save.object("btnfe100")
+                if error.id <> 0 then
+			abort.transaction()
+			dal.get.error.message(error.message)
+			return(error.id)
+                endif
+
+		| Nota lida na portaria ainda aberta: a confirmação na SEFAZ sai agora.
+		if btnfe100.cdf_erel = tcyesno.yes then
+			error.id = txnxx.dll0003.confirm.nfe(	trim$(btnfe100.cnfe),
+								210200,
+								error.message)
+			if error.id <> 0 then
+				abort.transaction()
+				return(error.id)
+			endif
+		endif
+
+		| Se a nota está num registro de portaria: linha Aprovada e, estando todas
+		| verificadas, capa Aprovada.
+		error.id = update.gate.line(btnfe100.cnfe, txgate.stat.approved, error.message)
+		if error.id <> 0 then
+			abort.transaction()
+			return(error.id)
+		endif
+	endselect
+
+	commit.transaction()
+
+	return(0)
+}
+
+function extern long txnxx.dll0003.reopen.fiscal.entry(
+	domain btorno p.fire,
+	ref domain tcmcs.str999m error.message,
+	ref long error.id)
+{
+	db.retry.point()
+	select *
+	from btnfe100 for update
+	where fire = :p.fire
+	selectdo
+		error.id = dal.change.object("btnfe100")
+		if error.id <> 0 then
+			abort.transaction()
+			dal.get.error.message(error.message)
+			return(error.id)
+                endif
+                dal.set.field("btnfe100.cdf_frel", txnxxbtnfefrel.open)
+                dal.set.field("btnfe100.cdf_fred", 0)
+                dal.set.field("btnfe100.cdf_freu", "")
+                error.id = dal.save.object("btnfe100")
+                if error.id <> 0 then
+			abort.transaction()
+			dal.get.error.message(error.message)
+			return(error.id)
+                endif
+
+		| Se a nota está num registro de portaria: volta a "em verificação" e a
+		| capa volta a Na Portaria (se o caminhão ainda não saiu).
+		error.id = update.gate.line(btnfe100.cnfe, txgate.stat.at.gate, error.message)
+		if error.id <> 0 then
+			abort.transaction()
+			return(error.id)
+		endif
+	endselect
+	commit.transaction()
+
+	return(0)
+}
+
+function extern long txnxx.dll0003.reject.fiscal.entry(
+	domain btorno p.fire,
+	ref domain tcmcs.str999m error.message,
+	ref long error.id)
+{
+	db.retry.point()
+	select *
+	from btnfe100 for update
+	where fire = :p.fire
+	selectdo
+		error.id = dal.change.object("btnfe100")
+		if error.id <> 0 then
+			abort.transaction()
+			dal.get.error.message(error.message)
+			return(error.id)
+                endif
+                dal.set.field("btnfe100.cdf_frel", txnxxbtnfefrel.rejected)
+                dal.set.field("btnfe100.cdf_fred", utc.num())
+                dal.set.field("btnfe100.cdf_freu", logname$)
+                error.id = dal.save.object("btnfe100")
+                if error.id <> 0 then
+			abort.transaction()
+			dal.get.error.message(error.message)
+			return(error.id)
+                endif
+
+		| Se a nota está num registro de portaria: linha Rejeitada (o material
+		| deve ser devolvido) e, estando todas verificadas, capa Aprovada.
+		error.id = update.gate.line(btnfe100.cnfe, txgate.stat.rejected, error.message)
+		if error.id <> 0 then
+			abort.transaction()
+			return(error.id)
+		endif
+	endselect
+	commit.transaction()
+
+	return(0)
+}
+
+|* Leitura da nota na portaria. Qualquer situação do Fiscal pode ser lida (aberta
+|* aparece "em verificação", rejeitada aparece "rejeitada"); a confirmação na
+|* SEFAZ só sai se a nota já estiver liberada.
+function extern long txnxx.dll0003.release.nfe.on.gate(
+	domain btnfe.akey p.cnfe,
+	ref domain tcmcs.str999m error.message,
+	ref long error.id)
+{
+	error.id = 0
+	db.retry.point()
+	select *
+	from btnfe100 for update
+	where cnfe = :p.cnfe
+	selectdo
+		if btnfe100.cdf_erel = tcyesno.no then
+			error.id = dal.change.object("btnfe100")
+			if error.id <> 0 then
+				abort.transaction()
+				dal.get.error.message(error.message)
+				return(error.id)
+	                endif
+	                dal.set.field("btnfe100.cdf_erel", tcyesno.yes)
+	                dal.set.field("btnfe100.cdf_ered", utc.num())
+	                dal.set.field("btnfe100.cdf_ereu", logname$)
+	                error.id = dal.save.object("btnfe100")
+	                if error.id <> 0 then
+				abort.transaction()
+				dal.get.error.message(error.message)
+				return(error.id)
+	                endif
+
+			if btnfe100.cdf_frel = txnxxbtnfefrel.released
+			or btnfe100.cdf_frel = txnxxbtnfefrel.release.problem then
+				error.id = txnxx.dll0003.confirm.nfe(	trim$(p.cnfe),
+									210200,
+									error.message)
+				if error.id <> 0 then
+					abort.transaction()
+					return(error.id)
+				endif
+			endif
+		endif
+        selectempty
+        	abort.transaction()
+        	error.id = 1
+        	error.message = "Nota fiscal não carregada."
+        	return(error.id)
+	endselect
+	commit.transaction()
+
+	return(0)
+}
+
+function extern long txnxx.dll0003.undo.release.nfe.on.gate(
+	domain btnfe.akey p.cnfe,
+	ref domain tcmcs.str999m error.message,
+	ref long error.id)
+{
+	db.retry.point()
+	select *
+	from btnfe100 for update
+	where cnfe = :p.cnfe
+	selectdo
+		if btnfe100.cdf_erel = tcyesno.yes then
+			error.id = dal.change.object("btnfe100")
+			if error.id <> 0 then
+				abort.transaction()
+				dal.get.error.message(error.message)
+				return(error.id)
+	                endif
+	                dal.set.field("btnfe100.cdf_erel", tcyesno.no)
+	                dal.set.field("btnfe100.cdf_ered", 0)
+	                dal.set.field("btnfe100.cdf_ereu", " ")
+	                error.id = dal.save.object("btnfe100")
+	                if error.id <> 0 then
+				abort.transaction()
+				dal.get.error.message(error.message)
+				return(error.id)
+	                endif
+		endif
+        selectempty
+        	abort.transaction()
+        	error.id = 1
+        	error.message = "Nota fiscal não carregada."
+        	return(error.id)
+	endselect
+	commit.transaction()
+
+	return(0)
+}
+
+|* Atualiza a nota no registro de portaria em que ela estiver (se estiver em
+|* algum) e reavalia a capa. Não controla transação: roda na do chamador.
+function long update.gate.line(	domain btnfe.akey i.cnfe,
+				domain txgate.stat i.lstt,
+				ref domain tcmcs.str999m o.msg)
+{
+	long	l.chdt, l.err
+	boolean	l.achou
+
+	tt.init.vars(	l.chdt,
+			l.err,
+			l.achou)
+
+	l.achou = false
+	l.chdt = 0
+
+	select	txnxa007.*
+	from	txnxa007 for update
+	where	txnxa007._index2 = {:i.cnfe}
+	selectdo
+		l.achou = true
+		l.chdt = txnxa007.chdt
+		l.err = dal.change.object("txnxa007")
+		if l.err <> 0 then
+			dal.get.error.message(o.msg)
+			return(l.err)
+		endif
+		dal.set.field("txnxa007.stat", i.lstt)
+		l.err = dal.save.object("txnxa007")
+		if l.err <> 0 then
+			dal.get.error.message(o.msg)
+			return(l.err)
+		endif
+	endselect
+
+	if not l.achou then
+		return(0)
+	endif
+
+	return(update.gate.cover(l.chdt, logname$, o.msg))
+}
+
+|* Capa do registro de portaria: Aprovada quando nenhuma nota está pendente
+|* ("em verificação"); volta a Na Portaria se uma nota voltou a ficar pendente e
+|* o caminhão ainda não saiu. Não controla transação.
+function long update.gate.cover(	long i.chdt,
+					string i.usuario(100),
+					ref domain tcmcs.str999m o.msg)
+{
+	boolean	l.pendente
+	long	l.err
+
+	tt.init.vars(	l.pendente,
+			l.err)
+
+	l.pendente = false
+
+	select	txnxa007.cnfe
+	from	txnxa007
+	where	txnxa007._index1 = {:i.chdt}
+	and	txnxa007.stat = txgate.stat.at.gate
+	as set with 1 rows
+	selectdo
+		l.pendente = true
+	endselect
+
+	select	txnxa006.*
+	from	txnxa006 for update
+	where	txnxa006._index1 = {:i.chdt}
+	selectdo
+		if l.pendente = false and txnxa006.stat = txgate.stat.at.gate then
+			l.err = dal.change.object("txnxa006")
+			if l.err <> 0 then
+				dal.get.error.message(o.msg)
+				return(l.err)
+			endif
+			dal.set.field("txnxa006.stat", txgate.stat.approved)
+			dal.set.field("txnxa006.apdt", utc.num())
+			dal.set.field("txnxa006.apby", trim$(i.usuario))
+			l.err = dal.save.object("txnxa006")
+			if l.err <> 0 then
+				dal.get.error.message(o.msg)
+				return(l.err)
+			endif
+		endif
+
+		if l.pendente = true and txnxa006.stat = txgate.stat.approved then
+			l.err = dal.change.object("txnxa006")
+			if l.err <> 0 then
+				dal.get.error.message(o.msg)
+				return(l.err)
+			endif
+			dal.set.field("txnxa006.stat", txgate.stat.at.gate)
+			dal.set.field("txnxa006.apdt", 0)
+			dal.set.field("txnxa006.apby", "")
+			l.err = dal.save.object("txnxa006")
+			if l.err <> 0 then
+				dal.get.error.message(o.msg)
+				return(l.err)
+			endif
+		endif
+	endselect
+
+	return(0)
+}
+
+|* Reavalia a capa de um registro de portaria numa transação própria. Usada por
+|* txnxx.dll0010.criarRegistro depois de ler as notas (se todas já estavam
+|* verificadas, o caminhão já pode sair).
+function extern long txnxx.dll0003.close.gate.cover(	long i.chdt,
+							string i.usuario(100),
+							ref domain tcmcs.str999m o.msg)
+{
+	long	l.err
+
+	tt.init.vars(	l.err)
+
+	db.retry.point()
+	l.err = update.gate.cover(i.chdt, i.usuario, o.msg)
+	if l.err <> 0 then
+		abort.transaction()
+		return(l.err)
+	endif
+	commit.transaction()
+
+	return(0)
+}
+
+function extern long _txnxx.dll0003.save.nfe.message.log(domain btorno p.fire,
+					domain btnfe.ssit p.erro,
+					domain 	btlino p.lino,	|#nxxsol000012.n
+					domain	txnxx.nfe.err	p.tipo.erro, |#nxxsol000012.n
+					ref domain tcmcs.s999 exception.message,
+					ref long exception.id)
+{
+	domain btpono v.pono
+	domain	tcyesno	v.recb
+
+	v.recb = tcyesno.no
+	table tbtnfe111
+
+	select max(errl) + 1 :v.pono
+|	from
+|	btnfe111						|#nxxsol000012.o
+	from	txnxa001					|#nxxsol000012.n
+	where 	fire = :p.fire
+	and	line = :p.lino
+	selectdo
+	selectempty v.pono = 1
+	endselect
+
+	select	btnfe100.cdf_recb:v.recb
+	from	btnfe100
+	where	btnfe100.fire = :p.fire
+	selectdo
+	endselect
+
+	|btnfe111.fire = p.fire
+	|btnfe111.errl = v.pono
+	|btnfe111.date = utc.num()
+	|btnfe111.errd = p.erro
+	|db.insert(tbtnfe111, db.retry)
+|	exception.id = dal.new.object("btnfe111")	|#nxxsol000012.so
+|	dal.set.field("btnfe111.fire", p.fire)
+|	dal.set.field("btnfe111.errl", v.pono)
+|	dal.set.field("btnfe111.date", utc.num())
+|	dal.set.field("btnfe111.errd", p.erro)
+|        exception.id = dal.save.object("btnfe111")	|#nxxsol000012.eo
+	exception.id = dal.new.object("txnxa001")	|#nxxsol000012.sn
+	dal.set.field("txnxa001.fire", p.fire)
+	dal.set.field("txnxa001.line", p.lino)
+	dal.set.field("txnxa001.errl", v.pono)
+	dal.set.field("txnxa001.date", utc.num())
+	dal.set.field("txnxa001.errd", p.erro)
+	dal.set.field("txnxa001.tperror",p.tipo.erro )
+	dal.set.field("txnxa001.recb", v.recb)
+        exception.id = dal.save.object("txnxa001")	|#nxxsol000012.en
+        if exception.id <> 0 then
+		abort.transaction()
+		dal.get.error.message(exception.message)
+	return(exception.id)
+        endif
+
+	return(0)
+}
+
+function extern long _txnxx.dll0003.clear.nfe.message.log(domain btorno p.fire, ref domain tcmcs.s999 exception.message, ref long exception.id)
+{
+|	table 	tbtnfe111					|#nxxsol000012.o
+	table	ttxnxa001					|#nxxsol000012.n
+
+	select *
+|	from btnfe111 for update				|#nxxsol000012.o
+	from txnxa001 for update				|#nxxsol000012.n
+	where fire = :p.fire
+	selectdo
+|		exception.id =
+|	dal.destroy.object("btnfe111")				|#nxxsol000012.o
+		exception.id = dal.destroy.object("txnxa001")				|#nxxsol000012.n
+	        if exception.id <> 0 then
+			abort.transaction()
+			dal.get.error.message(exception.message)
+			return(exception.id)
+	        endif
+	endselect
+
+	return(0)
+}
+
+function extern long _txnxx.dll0003.clear.nfe.message.log.cover(domain 	btorno p.fire,
+								domain	txnxx.nfe.err	p.error,
+								ref domain tcmcs.s999 exception.message,
+								ref long exception.id)
+{
+	table	ttxnxa001
+
+	select *
+	from txnxa001 for update
+	where 	fire = :p.fire
+	and	tperror = :p.error
+	selectdo
+		exception.id = dal.destroy.object("txnxa001")
+	        if exception.id <> 0 then
+			abort.transaction()
+			dal.get.error.message(exception.message)
+			return(exception.id)
+	        endif
+	endselect
+
+	return(0)
+}
+function long	update.field.btnfe100.errl(domain btorno p.fire)
+{
+FunctionUsage
+Expl:
+ Updates the error indicator field (errl) in table btnfe100 based on the
+ existence of related records in table txnxa001 for a given reference (p.fire).
+Initializes local variables for exception handling and counting.
+Performs a select for update on table btnfe100 filtered by fire = p.fire,
+locking the retrieved records for update.
+For each selected record:
+Executes a query on table txnxa001 to count the number of records with the same
+fire.
+Calls dal.change.object("btnfe100") to prepare the object for modification.
+If an exception occurs, aborts the transaction and returns the exception
+identifier.
+Sets the field btnfe100.errl as follows:
+YES (btyesno.yes): if at least one related record exists in txnxa001 (v.count > 0).
+NO (btyesno.no): if no related records are found.
+After processing all matching records, calls dal.save.object("btnfe100") to
+persist the changes.
+If an exception occurs during save, aborts the transaction.
+Returns the final exception status.
+Pre:
+A valid p.fire must be provided.
+Table btnfe100 must contain records corresponding to the provided reference.
+Table txnxa001 must be accessible for counting related records.
+DAL (Data Access Layer) operations dal.change.object and dal.save.object must
+be available.
+Post:
+Field btnfe100.errl is updated for all records matching p.fire, based on the
+existence of related entries in txnxa001.
+Changes are persisted if no exception occurs during the save operation.
+Transaction is aborted in case of any exception during change or save operations.
+Input:
+p.fire (domain btorno): Reference identifier used to select and update records
+in btnfe100.
+Output:
+Updated field:
+btnfe100.errl (set to YES or NO depending on related records in txnxa001).
+Return:
+Returns exception.id:
+0 indicates successful execution.
+Non-zero value indicates an error; the transaction is aborted if the error occurs during change or save operations.
+EndFunctionUsage
+	long	exception.id
+	long	v.count
+
+	tt.init.vars(exception.id,v.count)
+
+	select *
+	from btnfe100 for update
+	where fire = :p.fire
+	selectdo
+		select count(1) :v.count
+		from	txnxa001
+		where fire = :btnfe100.fire
+		selectdo
+		endselect
+
+		exception.id = dal.change.object("btnfe100")
+		if exception.id <> 0 then
+			abort.transaction()
+			return(exception.id)
+		endif
+		if v.count > 0 then
+			dal.set.field("btnfe100.errl", btyesno.yes)
+		else
+			dal.set.field("btnfe100.errl", btyesno.no)
+		endif
+	endselect
+	exception.id = dal.save.object("btnfe100")
+	if exception.id <> 0 then
+		abort.transaction()
+	endif
+	return(exception.id)
+}
+
+function extern long txnxxdll0003.check.fiscal.doc.divergences(	domain btorno p.fire,
+								ref domain tcmcs.s999 o.exception.message,
+								ref long o.exception.id)
+{
+FunctionUsage
+
+Expl:
+ Performs validation of fiscal document divergences for a given reference
+ (p.fire) by executing header-level and line-level checks, while managing exception logging and transaction control.
+
+Initializes local variables and sets a database retry point.
+Calls a routine to clear previous NFE message logs associated with the provided
+reference.
+If an exception occurs during this cleanup (indicated by o.exception.id <> 0),
+the transaction is aborted and the exception identifier is immediately returned.
+Executes a “cover” (header-level) divergence check using the same reference.
+Reads all related records from table btnfe101 filtered by fire = p.fire.
+For each retrieved record, calls a line-level divergence check routine using
+fields fire and line.
+Completes the process by committing the transaction.
+
+Pre:
+
+A valid p.fire value must be provided.
+Table btnfe101 must be accessible and contain records associated with the given reference when applicable.
+Supporting routines must be available:
+_txnxx.dll0003.clear.nfe.message.log
+txnxxdll0003.check.fiscal.doc.divergences.cover
+txnxxdll0003.check.fiscal.doc.divergences.by.line
+
+Post:
+
+Previous NFE message logs for the given reference are cleared.
+Divergence checks are performed at header and line level.
+Transaction is committed if no blocking exception occurs during the cleanup phase.
+No direct data updates are explicitly defined in this function.
+
+Input:
+
+p.fire (domain btorno): Reference identifier used to locate and validate fiscal
+documents.
+o.exception.message (ref domain tcmcs.s999): Output parameter to store exception
+messages.
+o.exception.id (ref long): Output parameter indicating exception status.
+
+Output:
+
+N.A.
+
+Return:
+
+Returns ret, which represents the result of the divergence validation process.
+If an exception occurs during the log cleanup step, returns o.exception.id
+immediately after aborting the transaction.
+EndFunctionUsage
+
+	long 	ret
+	domain	btorno	l.fire
+	domain	tcpono	l.line
+	boolean eh.nfse					|#NXXSOL000267.n
+
+	tt.init.vars(ret, l.fire, l.line, eh.nfse) 	|#NXXSOL000267.n
+
+	db.retry.point()
+
+	|Limpa a tabela se houver
+	_txnxx.dll0003.clear.nfe.message.log(	p.fire,
+						o.exception.message,
+						o.exception.id)
+	if o.exception.id <> 0 then
+		abort.transaction()
+		return(o.exception.id)
+	endif
+
+	select	btnfe100.cdf_frel
+	from	btnfe100
+	where	btnfe100._index1 = {:p.fire}
+	selectdo
+		if btnfe100.cdf_frel = txnxxbtnfefrel.rejected then
+			update.field.btnfe100.errl(p.fire)
+			commit.transaction()
+			return(0)
+		endif
+	endselect
+
+	eh.nfse = txnxx.dll0003.reference.is.nfse(p.fire)	|#NXXSOL000267.n
+
+	ret = txnxxdll0003.check.fiscal.doc.divergences.cover(	p.fire,
+								o.exception.message,
+								o.exception.id)
+
+	select 	btnfe101.fire:l.fire,
+		btnfe101.line:l.line
+	from 	btnfe101
+	where fire = :p.fire
+	selectdo
+		if eh.nfse then								|#NXXSOL000267.sn
+			ret = txnxxdll0003.check.fiscal.doc.divergences.by.line.nfse(	|#NXXSOL000267.en
+								l.fire,
+								l.line,
+								o.exception.message,
+								o.exception.id)
+			if o.exception.id <> 0 then					|#NXXSOL000267.sn
+				return(o.exception.id)
+			endif
+		else
+			ret = txnxxdll0003.check.fiscal.doc.divergences.by.line(
+								l.fire,
+								l.line,
+								o.exception.message,
+								o.exception.id)
+		endif									|#NXXSOL000267.en
+	endselect
+
+	commit.transaction()
+
+	return(ret)
+}
+
+
+
+function extern long txnxxdll0003.check.fiscal.doc.divergences.old(domain btorno p.fire,
+	ref domain tcmcs.s999 exception.message,
+	ref long exception.id)
+{
+	domain tccom.bpid v.bpid
+	domain tcitem v.item
+	domain tccuni v.nfcuni
+	domain tccitg v.citg
+	domain tccuni v.cuni
+	domain tcconv v.conv
+	domain tcmcs.s999 error.message
+	long error.id
+	domain 	tcorno	l.orno	|#nxxsol000012.sn
+	domain	tcpono	l.pono	|#nxxsol000012.en
+	domain tcmcs.nods	l.rtdp			|#nxxsol000026.sn
+	domain tcmcs.nods	l.rtdm
+	domain tcperc l.rtqp
+	domain tcperc l.rtqm
+	long	ret
+    	domain tcdate l.dataMaximaEntrega
+	domain tcdate l.dataMinimaEntrega
+	domain btqrd1 l.quantity.invoice.converted
+	domain tccuni l.cuqp
+	long	l.seq.max
+	|#nxxsol000026.en
+
+	domain btnfe.ssit NFE_ERROR_PARTNER_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_ITEM_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_UNIT_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_CONVERSION_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_XPED_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_ORDER_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE
+	domain btnfe.ssit NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY
+	domain btnfe.ssit NFE_ERROR_ORDER_DIVERGENCE_CNPJ
+	domain btnfe.ssit NFE_ERROR_ORDER_PRICE_DIVERGENCE
+
+	boolean b_NFE_ERROR_PARTNER_NOT_FOUND
+	boolean b_NFE_ERROR_ITEM_NOT_FOUND
+	boolean b_NFE_ERROR_UNIT_NOT_FOUND
+	boolean b_NFE_ERROR_CONVERSION_NOT_FOUND
+	boolean b_NFE_ERROR_XPED_NOT_FOUND
+	boolean b_NFE_ERROR_ORDER_NOT_FOUND
+	boolean b_NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND
+	boolean b_NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE
+	boolean b_NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY
+	boolean b_NFE_ERROR_ORDER_DIVERGENCE_CNPJ
+	boolean	b_NFE_ERROR_ORDER_PRICE_DIVERGENCE
+
+	tt.init.vars(	v.bpid,
+			v.item,
+			v.nfcuni,
+			v.citg,
+			v.cuni,
+			v.conv,
+			error.message,
+			error.id,
+			l.orno,
+			l.pono,
+			l.rtdp,
+			l.rtdm,
+			l.rtqp,
+			l.rtqm,
+			ret,
+    			l.dataMaximaEntrega,
+			l.dataMinimaEntrega,
+			l.quantity.invoice.converted,
+			l.cuqp,
+			l.seq.max)
+
+
+							|#nxxsol000012.so
+|	NFE_ERROR_PARTNER_NOT_FOUND = "Parceiro de negocio nao cadastrado neste CNPJ."
+|	NFE_ERROR_ITEM_NOT_FOUND = "Item nao cadastrado no sistema de codificacao. Item: "
+|	NFE_ERROR_UNIT_NOT_FOUND = "De/para de unidade da nota e unidade do LN nao cadastrado (btmcs8110m000)."
+|	NFE_ERROR_CONVERSION_NOT_FOUND = "Fator de conversao nao cadastrado (tcibd0103m000)."
+|	NFE_ERROR_XPED_NOT_FOUND = "Pedido nao informado na tag xPed do XML."
+|	NFE_ERROR_ORDER_NOT_FOUND = "Ordem de compra nao encontrada."
+|	NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND = "Ordem de compra com data posterior a emissao da nota."
+							|#nxxsol000012.eo
+
+							|#nxxsol000012.sn
+	NFE_ERROR_PARTNER_NOT_FOUND = form.text$("txnxa.0001")
+	NFE_ERROR_ITEM_NOT_FOUND = form.text$("txnxa.0002")
+	NFE_ERROR_UNIT_NOT_FOUND = form.text$("txnxa.0003")
+	NFE_ERROR_CONVERSION_NOT_FOUND = form.text$("txnxa.0004")
+	NFE_ERROR_XPED_NOT_FOUND = form.text$("txnxa.0005")
+	NFE_ERROR_ORDER_NOT_FOUND = form.text$("txnxa.0006")
+	NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND = form.text$("txnxa.0007")
+	NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE = form.text$("txnxa.0015")
+	NFE_ERROR_ORDER_DIVERGENCE_CNPJ = form.text$("txnxa.0017")
+	NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY = form.text$("txnxa.0016")
+	NFE_ERROR_ORDER_PRICE_DIVERGENCE = form.text$("txnxa.0018")
+							|#nxxsol000012.en
+
+	table tbtnfe101
+
+	db.retry.point()
+	select *
+	from btnfe100
+	where fire = :p.fire
+	selectdo
+		_txnxx.dll0003.clear.nfe.message.log(btnfe100.fire, exception.message, exception.id)
+		if exception.id <> 0 then
+			abort.transaction()
+			return(exception.id)
+		endif
+
+		| PARCEIRO DE NEGOCIO POR CNPJ (NFE_ERROR_PARTNER_NOT_FOUND)
+		txnxx.dll0003.get.business.partner.id(p.fire, v.bpid)
+		if v.bpid = "" then
+			_txnxx.dll0003.save.nfe.message.log(	p.fire,
+								NFE_ERROR_PARTNER_NOT_FOUND,
+							|#nxxsol000012.sn
+								0,
+								txnxx.nfe.err.err.partn,
+							|#nxxsol000012.en
+								exception.message,
+								exception.id)
+			if exception.id <> 0 then
+				abort.transaction()
+				return(exception.id)
+			endif
+		endif
+
+		select *
+		from btnfe101
+		where fire = :p.fire
+		selectdo
+			tt.init.vars(	l.orno,		|#nxxsol000012.sn
+					l.pono,
+					v.conv,
+					error.message,
+					v.item,
+					v.nfcuni,
+					v.cuni,
+					l.dataMinimaEntrega,
+					l.dataMaximaEntrega,
+					l.quantity.invoice.converted,
+					l.cuqp,
+					l.seq.max,
+					error.id,
+					v.citg
+					)
+			b_NFE_ERROR_PARTNER_NOT_FOUND = false
+			b_NFE_ERROR_ITEM_NOT_FOUND = false
+			b_NFE_ERROR_UNIT_NOT_FOUND = false
+			b_NFE_ERROR_CONVERSION_NOT_FOUND = false
+			b_NFE_ERROR_XPED_NOT_FOUND = false
+			b_NFE_ERROR_ORDER_NOT_FOUND = false
+			b_NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND = false
+			b_NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE = false
+			b_NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY = false
+			b_NFE_ERROR_ORDER_DIVERGENCE_CNPJ = false
+			b_NFE_ERROR_ORDER_PRICE_DIVERGENCE = false
+
+			l.orno = btnfe101.conb
+			l.pono = btnfe101.coln		|#nxxsol000012.en
+
+			| SISTEMA DE CONDIFICACAO DE ITENS
+			txnxx.dll0003.get.item(btnfe101.fire, btnfe101.line, v.bpid, v.item)
+			if v.item = "" then
+							|#nxxsol000012.so
+|				_txnxx.dll0003.save.nfe.message.log(	p.fire,
+|NFE_ERROR_ITEM_NOT_FOUND & btnfe101.item & ". Linha " & str$(btnfe101.line) & ".",
+|				exception.message,
+|				exception.id)		|#nxxsol000012.eo
+
+							|#nxxsol000012.sn
+				_txnxx.dll0003.save.nfe.message.log(	p.fire,
+				NFE_ERROR_ITEM_NOT_FOUND & btnfe101.item & ".",
+				btnfe101.line,
+				txnxx.nfe.err.err.item,
+				exception.message,
+				exception.id)		|#nxxsol000012.en
+				b_NFE_ERROR_ITEM_NOT_FOUND = true
+
+				if exception.id <> 0 then
+					abort.transaction()
+					return(exception.id)
+				endif
+			endif
+
+			| DE/PARA DE UNIDADE DE MEDIDA DA NOTA X UNIDADE NO LN
+			txnxxdll0003.get.icun(v.bpid, v.item, btnfe101.unit, v.nfcuni)
+			if v.nfcuni = "" then
+							|#nxxsol000012.so
+|				_txnxx.dll0003.save.nfe.message.log(p.fire,
+|				NFE_ERROR_UNIT_NOT_FOUND & " Parceiro (" & v.bpid & ") Un. (" & trim$(btnfe101.unit) & ")." & " Linha " & str$(btnfe101.item) & ".",
+|				exception.message,
+|				exception.id)		|#nxxsol000012.eo
+
+							|#nxxsol000012.sn
+				_txnxx.dll0003.save.nfe.message.log(p.fire,
+				NFE_ERROR_UNIT_NOT_FOUND & " Parceiro (" & v.bpid & ") Un. (" & trim$(btnfe101.unit) & ")." & " Item " & str$(btnfe101.item) & ".",
+				btnfe101.line,
+				txnxx.nfe.err.err.unit,
+				exception.message,
+				exception.id)		|#nxxsol000012.en
+				b_NFE_ERROR_UNIT_NOT_FOUND = true
+				if exception.id <> 0 then
+					abort.transaction()
+					return(exception.id)
+				endif
+			endif
+
+			| CADASTRO DE FATOR DE CONVERSAO
+			v.citg = ""
+			select citg :v.citg, cuni :v.cuni from tcibd001 where item = :v.item selectdo endselect
+			error.message = ""
+			if v.item <> "" and v.nfcuni <> "" and v.cuni <> "" then
+|				txcomnxx001.get.conversion.factor(v.item, v.citg, v.nfcuni, v.cuni, v.conv, error.message, error.id)
+		                txcomnxx001.get.conversion.factor(v.item, v.citg, v.cuni, v.nfcuni, v.conv, error.message, error.id)
+		                if error.message <> "" then
+							|#nxxsol000012.so
+|		                	_txnxx.dll0003.save.nfe.message.log(p.fire,
+|		                	NFE_ERROR_CONVERSION_NOT_FOUND & " De " & v.nfcuni & " para " & v.cuni & ". Linha " & str$(btnfe101.line) & ".",
+|		                	exception.message,
+|		                	exception.id)	|#nxxsol000012.eo
+
+							|#nxxsol000012.sn
+		                	_txnxx.dll0003.save.nfe.message.log(p.fire,
+		                	NFE_ERROR_CONVERSION_NOT_FOUND & " De " & v.nfcuni & " para " & v.cuni & ".",
+		                	btnfe101.line,
+		                	txnxx.nfe.err.err.conversion,
+		                	exception.message,
+		                	exception.id)	|#nxxsol000012.en
+		                	b_NFE_ERROR_CONVERSION_NOT_FOUND = true
+		                	if exception.id <> 0 then
+						abort.transaction()
+						return(exception.id)
+					endif
+		                endif
+		        endif
+
+	                | VERIFICA PEDIDO NO XML
+	                if btnfe101.conb = " " then
+							|#nxxsol000012.so
+|	                	_txnxx.dll0003.save.nfe.message.log(p.fire,
+|	                	NFE_ERROR_XPED_NOT_FOUND & " Linha " & str$(btnfe101.item) & ".",
+|	                	exception.message,
+|	                	exception.id)		|#nxxsol000012.eo
+
+							|#nxxsol000012.sn
+	                	_txnxx.dll0003.save.nfe.message.log(p.fire,
+	                	NFE_ERROR_XPED_NOT_FOUND, |& " Item " & str$(btnfe101.item) & ".",
+	                	btnfe101.line,
+	                	txnxx.nfe.err.err.xped,
+	                	exception.message,
+	                	exception.id)		|#nxxsol000012.en
+	                	b_NFE_ERROR_XPED_NOT_FOUND = true
+
+	                endif
+
+	                || VERIFICA SE O PEDIDO DO XML ESTAH CORRETO
+	                |if btnfe101.conb <> " " then
+	                |	select *
+	                |	from tdpur400
+	                |	where orno = :btnfe101.conb
+	                |	  and pono = :btnfe101.coln
+	                |	selectdo
+	                |	endselect
+	                |endif
+
+	                | VERIFICA SE POSSUI ORDEM DE COMPRA
+
+|	                if v.item <> "" and v.bpid <> "" then	|#nxxsol000048.o
+                	select	tdpur401.*	|#nxxsol000012.sn
+                		,tdpur400.*
+                	from	tdpur401
+                	inner join	tdpur400
+                	on	tdpur400._index1 = {tdpur401.orno}
+                	where
+                		tdpur401._index1 = {	:l.orno,
+                					:l.pono}
+            		and 	tdpur401.qoor - tdpur401.qidl > 0
+            		and	tdpur400.hdst <> tdpur.hdst.cancelled
+            		as set with 1 rows
+			selectdo
+	                	| TODO: VERIFICA SE DATA DA ORDEM EH
+	                	| ANTERIOR A EMISSAO DA NF
+	                	if tdpur400.odat > btnfe100.oudt then
+					_txnxx.dll0003.save.nfe.message.log(
+	                		p.fire,
+	                		NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND & ". Ordem/linha: " & tdpur401.orno & "/" & str$(tdpur401.pono) & ". Item " & str$(btnfe101.item) & ".",
+	                		btnfe101.line,
+	                		txnxx.nfe.err.delivery.date,
+	                		exception.message,
+	                		exception.id)
+					b_NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND = true
+	                	endif
+
+
+	                selectempty
+				_txnxx.dll0003.save.nfe.message.log(
+								p.fire,
+				NFE_ERROR_ORDER_NOT_FOUND&".", |& " Item " & str$(btnfe101.item) & ".",
+				btnfe101.line,
+				txnxx.nfe.err.err.order,
+				exception.message,
+				exception.id)
+				b_NFE_ERROR_ORDER_NOT_FOUND = true
+
+	                endselect
+	                				|#nxxsol000012.en
+
+							|#nxxsol000012.so
+|	                	table ttdpur401, ttdpur400
+|		                select a.*
+|		                from tdpur401 a
+|		                join tdpur400 b
+|		                  on (b.orno = a.orno)
+|		                join whinh210 c
+|		                  on (c.oorg = whinh.oorg.purchase
+|		                  and c.orno = a.orno
+|		                  and c.pono = a.pono
+|		                  and c.seqn = a.sqnb)
+|		                where a.item = :v.item
+|		                  and a.clyn = tcyesno.no
+|		                  and a.clip = tcyesno.no
+|		                  and b.ifbp = :v.bpid
+|		                  and b.hdst = tdpur.hdst.in.process
+|		                  and a.qoor - a.qidl > 0
+|		                  and (
+|		                  	c.lsta = whinh.lsta.receipt.open
+|		                  	or c.lsta = whinh.lsta.open
+|		                  )
+|		                  and trim(c.acti) = "whinh3512m000"
+|		                selectdo
+|		                	| TODO: VERIFICA SE DATA DA ORDEM EH
+|		                	| ANTERIOR A EMISSAO DA NF
+|		                	if tdpur400.odat > btnfe100.oudt then
+|							|#nxxsol000012.so
+||		                		_txnxx.dll0003.save.nfe.message.log(
+||		                		p.fire,
+||		                		NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND & ". Ordem/linha: " & tdpur401.orno & "/" & str$(tdpur401.pono) & ". Linha " &
+||		                		str$(btnfe101.item) & ".",
+||		                		exception.message,
+||		                		exception.id)
+|							|#nxxsol000012.eo
+|
+|							|#nxxsol000012.sn
+|						_txnxx.dll0003.save.nfe.message.log(
+|
+|		                		p.fire,
+|		                		NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND & ". Ordem/linha: " & tdpur401.orno & "/" & str$(tdpur401.pono) & ". Item " & str$(btnfe101.item) & ".",
+|		                		btnfe101.line,
+|		                		txnxx.nfe.err.err.order,
+|		                		exception.message,
+|		                		exception.id)
+|							|#nxxsol000012.en
+|
+|		                	endif
+|		                selectempty
+|							|#nxxsol000012.so
+||		                	_txnxx.dll0003.save.nfe.message.log(p.fire, NFE_ERROR_ORDER_NOT_FOUND & " Linha " & str$(btnfe101.item) & ".", exception.message, exception.id)
+|							|#nxxsol000012.eo
+|					_txnxx.dll0003.save.nfe.message.log(
+|									p.fire,
+|					NFE_ERROR_ORDER_NOT_FOUND & " Item " & str$(btnfe101.item) & ".",
+|					btnfe101.line,
+|					txnxx.nfe.err.err.order.date,
+|					exception.message,
+|					exception.id)
+|		                endselect		|#nxxsol000012.eo
+|		        endif|#nxxsol000048.o
+
+							|#nxxsol000027.sn
+		        if not (b_NFE_ERROR_ORDER_NOT_FOUND) then
+
+		        ret = verify.cnpj(btnfe100.fire,l.orno)
+
+		        if ret = 0 then
+		        	_txnxx.dll0003.save.nfe.message.log(
+									p.fire,
+									NFE_ERROR_ORDER_DIVERGENCE_CNPJ,
+									btnfe101.line,
+									txnxx.nfe.err.div.cnpj,
+									exception.message,
+									exception.id)
+				b_NFE_ERROR_ORDER_DIVERGENCE_CNPJ = true
+		        endif
+
+
+		        select	MAX(tdpur401.sqnb):l.seq.max
+		        from	tdpur401
+		        inner join	tdpur400
+                	on	tdpur400._index1 = {tdpur401.orno}
+		        where
+            		tdpur401._index1 = {	:l.orno,
+            					:l.pono}
+            		and 	tdpur401.qoor - tdpur401.qidl > 0
+            		and	tdpur400.hdst <> tdpur.hdst.cancelled
+                	selectdo
+                	endselect
+
+
+
+	        	select	tdpur401.*,
+	        		tdpur400.*
+                	from	tdpur401
+                	inner join	tdpur400
+                	on	tdpur400._index1 = {tdpur401.orno}
+                	where
+                		tdpur401._index1 = {	:l.orno,
+                					:l.pono,
+                					:l.seq.max}
+            		and 	tdpur401.qoor - tdpur401.qidl > 0
+            		and	tdpur400.hdst <> tdpur.hdst.cancelled
+            		selectdo
+
+
+
+				ret = txnxx.dll0003.item.tolerance.ranges(v.item,
+									  l.rtdp,
+									  l.rtdm,
+									  l.rtqp,
+									  l.rtqm,
+									  l.cuqp)
+
+				ret = utc.add( tdpur400.odat, 0, 0, l.rtdp, 0, 0, 0, l.dataMaximaEntrega )
+				ret = utc.add( tdpur400.odat, 0, 0, -l.rtdm, 0, 0, 0, l.dataMinimaEntrega )
+
+				if btnfe100.cdf_erel = tcyesno.yes then
+					if btnfe100.cdf_ered > l.dataMaximaEntrega then
+
+						_txnxx.dll0003.save.nfe.message.log(
+										p.fire,
+										sprintf$(NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE,
+										"maior",
+										l.rtdp,
+										trim$(tdpur401.item)),
+										btnfe101.line,
+										txnxx.nfe.err.delivery.date,
+										exception.message,
+										exception.id)
+					b_NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE = true
+
+					elif btnfe100.cdf_ered < l.dataMinimaEntrega then
+
+						_txnxx.dll0003.save.nfe.message.log(
+										p.fire,
+										sprintf$(NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE,
+										"menor",
+										l.rtdm,
+										trim$(tdpur401.item)),
+										btnfe101.line,
+										txnxx.nfe.err.delivery.date,
+										exception.message,
+										exception.id)
+						b_NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE = true
+					endif
+				endif
+
+				if b_NFE_ERROR_CONVERSION_NOT_FOUND = false
+				and b_NFE_ERROR_ITEM_NOT_FOUND = false
+				and b_NFE_ERROR_UNIT_NOT_FOUND = false
+				then
+
+					domain	btamtf  valor.unitario.item.nota
+					domain	btperc	maior.tolerancia.preco
+					domain	btperc	menor.tolerancia.preco
+					domain  btperc  preco.unitario.ordem
+
+					preco.unitario.ordem = tdpur401.pric |/tdpur401.qoor
+
+					l.quantity.invoice.converted = btnfe101.qnty * v.conv
+
+					if l.quantity.invoice.converted > 0 then
+						valor.unitario.item.nota = btnfe101.tamt/l.quantity.invoice.converted
+
+						select 	btibd001.ptop:maior.tolerancia.preco,
+							btibd001.pton:menor.tolerancia.preco,
+							btibd001.cuni
+						from	btibd001
+						where	btibd001._index1 = {:tdpur401.item}
+						selectdo
+							if (preco.unitario.ordem + maior.tolerancia.preco) < valor.unitario.item.nota then
+							_txnxx.dll0003.save.nfe.message.log(
+										p.fire,
+										sprintf$(NFE_ERROR_ORDER_PRICE_DIVERGENCE,
+										maior.tolerancia.preco,
+										btibd001.cuni),
+										btnfe101.line,
+										txnxx.nfe.err.pric,
+										exception.message,
+										exception.id)
+										b_NFE_ERROR_ORDER_PRICE_DIVERGENCE = true
+							elif (preco.unitario.ordem - menor.tolerancia.preco) > valor.unitario.item.nota then
+							NFE_ERROR_ORDER_PRICE_DIVERGENCE = form.text$("txnxa.0019")
+							_txnxx.dll0003.save.nfe.message.log(
+										p.fire,
+										sprintf$(NFE_ERROR_ORDER_PRICE_DIVERGENCE,
+										menor.tolerancia.preco,
+										btibd001.cuni),
+										btnfe101.line,
+										txnxx.nfe.err.pric,
+										exception.message,
+										exception.id)
+										b_NFE_ERROR_ORDER_PRICE_DIVERGENCE = true
+							endif
+						endselect
+
+						if l.quantity.invoice.converted > ((tdpur401.qoor - tdpur401.qidl)*((l.rtqp/100)+1)) then
+							NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY = form.text$("txnxa.0016")
+							_txnxx.dll0003.save.nfe.message.log(
+										p.fire,
+										sprintf$(NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY,
+										l.rtqp,
+										trim$(l.cuqp),
+										trim$(tdpur401.item)),
+										btnfe101.line,
+										txnxx.nfe.err.qnty.delivered,
+										exception.message,
+										exception.id)
+						elif l.quantity.invoice.converted < ((tdpur401.qoor - tdpur401.qidl)*(1-(l.rtqm/100))) then
+							NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY = form.text$("txnxa.0020")
+							_txnxx.dll0003.save.nfe.message.log(
+										p.fire,
+										sprintf$(NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY,
+										l.rtqm,
+										trim$(l.cuqp),
+										trim$(tdpur401.item)),
+										btnfe101.line,
+										txnxx.nfe.err.qnty.delivered,
+										exception.message,
+										exception.id)
+						endif
+					endif
+				endif
+
+
+
+			endselect
+			endif				|#nxxsol000027.en
+		endselect
+        selectempty
+	endselect
+
+
+
+	long v.count
+	select *
+	from btnfe100 for update
+	where fire = :p.fire
+	selectdo
+		select count(1) :v.count
+		from	txnxa001				|#nxxsol000037.n
+|		from btnfe111					|#nxxsol000037.o
+		where fire = :btnfe100.fire
+		selectdo
+		endselect
+
+		exception.id = dal.change.object("btnfe100")
+		if exception.id <> 0 then
+			abort.transaction()
+			return(exception.id)
+		endif
+		if v.count > 0 then
+			dal.set.field("btnfe100.errl", btyesno.yes)
+		else
+			dal.set.field("btnfe100.errl", btyesno.no)
+		endif
+	endselect
+	exception.id = dal.save.object("btnfe100")
+	if exception.id <> 0 then
+		abort.transaction()
+		return(exception.id)
+	endif
+	commit.transaction()
+
+	return(0)
+}
+
+|******************************************************************************
+|* cover
+|******************************************************************************
+function extern long txnxxdll0003.check.fiscal.doc.divergences.cover(	domain btorno p.fire,
+									ref domain tcmcs.s999 exception.message,
+									ref long exception.id)
+{
+	domain tccom.bpid v.bpid
+	long	menorLinha
+
+	domain btnfe.ssit NFE_ERROR_PARTNER_NOT_FOUND
+
+	boolean	b_NFE_ERROR_ORDER_PRICE_DIVERGENCE
+
+	tt.init.vars(	v.bpid,
+			NFE_ERROR_PARTNER_NOT_FOUND,
+			b_NFE_ERROR_ORDER_PRICE_DIVERGENCE,
+			menorLinha)
+
+	NFE_ERROR_PARTNER_NOT_FOUND = form.text$("txnxa.0001")
+
+	table tbtnfe101
+
+	select	min(btnfe101.line):menorLinha
+	from	btnfe101
+	where	btnfe101._index1 = {:p.fire}
+	selectdo
+	endselect
+
+	select *
+	from btnfe100
+	where fire = :p.fire
+	selectdo
+							|#nxxsol000124.so
+|		_txnxx.dll0003.clear.nfe.message.log(btnfe100.fire, exception.message, exception.id)
+|		if exception.id <> 0 then
+|			abort.transaction()
+|			return(exception.id)
+|		endif					|#nxxsol000124.eo
+
+		| PARCEIRO DE NEGOCIO POR CNPJ (NFE_ERROR_PARTNER_NOT_FOUND)
+
+		select	btcom130.cadr
+		from	btcom130
+		where	btcom130._index4 = {2, :btnfe100.fovn}
+		selectdo
+			select	tccom100.bpid:v.bpid
+			from	tccom100
+			where	tccom100.cadr = {:btcom130.cadr}
+			as set with 1 rows
+			selectdo
+			endselect
+		endselect
+
+|		txnxx.dll0003.get.business.partner.id(p.fire, v.bpid)
+		if v.bpid = "" then
+			_txnxx.dll0003.save.nfe.message.log(	p.fire,
+								NFE_ERROR_PARTNER_NOT_FOUND,
+								menorLinha,
+								txnxx.nfe.err.err.partn,
+								exception.message,
+								exception.id)
+			if exception.id <> 0 then
+				abort.transaction()
+				return(exception.id)
+			endif
+|		else					|#nxxsol000148.so
+|			|Caso tenha encontrado um parceiro, verifica se tem o
+|			|erro na capa pra apagar
+|			select	txnxa001.*
+|			from	txnxa001
+|			where	txnxa001._index1 = {:p.fire}
+|			and	txnxa001.tperror = txnxx.nfe.err.err.partn
+|			selectdo
+|				_txnxx.dll0003.clear.nfe.message.log.cover(p.fire,
+|									txnxx.nfe.err.err.partn,
+|									exception.message,
+|									exception.id)
+|			endselect			|#nxxsol000148.eo
+		endif
+	endselect
+
+	return(0)
+}
+
+|******************************************************************************
+|* by.line
+|******************************************************************************
+function extern long txnxxdll0003.check.fiscal.doc.divergences.by.line(	domain btorno p.fire,
+									domain tcpono p.line,
+									ref domain tcmcs.s999 exception.message,
+									ref long exception.id)
+{
+FunctionUsage
+Expl:   Validates divergences between fiscal document (NF-e) lines and corresponding
+purchase order data in the system.
+Pre:    - A valid NF-e record must exist in btnfe100 for the given p.fire.
+- Corresponding NF-e lines must exist in btnfe101.
+- Required master data (items, units, conversion factors, purchase orders) must
+be maintained in the system.
+- Supporting functions (e.g., item mapping, conversion factor retrieval, CNPJ
+validation) must be available.
+Post:   - Validation messages are inserted into the NF-e message log table via
+_txnxx.dll0003.save.nfe.message.log.
+- Existing messages for the NF-e are cleared before processing.
+- Field btnfe100.errl is updated to indicate whether errors were found (yes/no).
+- If it is a session is necessary use a commit.transaction() after this function.
+Otherwise, in case of this function is used in a table, no commit.transaction is
+needed.
+Input:
+- p.fire (domain btorno): Identifier of the fiscal document (NF-e).
+- p.line (domain tcpono): Line number of the fiscal document.
+- exception.message (ref domain tcmcs.s999): Reference variable for error message
+ handling.
+- exception.id (ref long): Reference variable for error control and transaction
+handling.
+Output:
+- btnfe100.errl: Updated to indicate presence of validation errors (yes/no).
+Return:
+- 0: Successful execution without transaction abort.
+- exception.id ≠ 0: Indicates an error during processing; transaction is aborted
+and the error code is returned.
+EndFunctionUsage
+	domain tccom.bpid v.bpid
+	domain tcitem v.item
+	domain tccuni v.nfcuni
+	domain tccitg v.citg
+	domain tccuni v.cuni
+	domain tcconv v.conv
+	domain tcmcs.s999 error.message
+	long error.id
+	domain 	tcorno	l.orno
+	domain	tcpono	l.pono
+	domain tcmcs.nods	l.rtdp
+	domain tcmcs.nods	l.rtdm
+	domain tcperc l.rtqp
+	domain tcperc l.rtqm
+	long	ret
+    	domain tcdate l.dataMaximaEntrega
+	domain tcdate l.dataMinimaEntrega
+	domain btqrd1 l.quantity.invoice.converted
+	domain tccuni l.cuqp
+	long	l.seq.max
+	domain	tcdate	l.data.recebimento.planejada
+
+	domain btnfe.ssit NFE_ERROR_PARTNER_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_ITEM_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_UNIT_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_CONVERSION_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_XPED_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_ORDER_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE
+	domain btnfe.ssit NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY
+	domain btnfe.ssit NFE_ERROR_ORDER_DIVERGENCE_CNPJ
+	domain btnfe.ssit NFE_ERROR_ORDER_PRICE_DIVERGENCE
+	domain btnfe.ssit NFE_ERROR_ITEM_PURCH_NOT_FOUND
+
+	boolean b_NFE_ERROR_PARTNER_NOT_FOUND
+	boolean b_NFE_ERROR_ITEM_NOT_FOUND
+	boolean b_NFE_ERROR_UNIT_NOT_FOUND
+	boolean b_NFE_ERROR_CONVERSION_NOT_FOUND
+	boolean b_NFE_ERROR_XPED_NOT_FOUND
+	boolean b_NFE_ERROR_ORDER_NOT_FOUND
+	boolean b_NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND
+	boolean b_NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE
+	boolean b_NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY
+	boolean b_NFE_ERROR_ORDER_DIVERGENCE_CNPJ
+	boolean	b_NFE_ERROR_ORDER_PRICE_DIVERGENCE
+	boolean	b_NFE_ERROR_ITEM_PURCH_NOT_FOUND
+
+	b_NFE_ERROR_PARTNER_NOT_FOUND = false
+
+	tt.init.vars(	v.bpid,
+			v.item,
+			v.nfcuni,
+			v.citg,
+			v.cuni,
+			v.conv,
+			error.message,
+			error.id,
+			l.orno,
+			l.pono,
+			l.rtdp,
+			l.rtdm,
+			l.rtqp,
+			l.rtqm,
+			ret,
+    			l.dataMaximaEntrega,
+			l.dataMinimaEntrega,
+			l.quantity.invoice.converted,
+			l.cuqp,
+			l.seq.max,
+			l.data.recebimento.planejada)
+
+	NFE_ERROR_PARTNER_NOT_FOUND = form.text$("txnxa.0001")
+	NFE_ERROR_ITEM_NOT_FOUND = form.text$("txnxa.0002")
+	NFE_ERROR_UNIT_NOT_FOUND = form.text$("txnxa.0003")
+	NFE_ERROR_CONVERSION_NOT_FOUND = form.text$("txnxa.0004")
+	NFE_ERROR_XPED_NOT_FOUND = form.text$("txnxa.0005")
+	NFE_ERROR_ORDER_NOT_FOUND = form.text$("txnxa.0006")
+	NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND = form.text$("txnxa.0007")
+	NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE = form.text$("txnxa.0015")
+	NFE_ERROR_ORDER_DIVERGENCE_CNPJ = form.text$("txnxa.0017")
+	NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY = form.text$("txnxa.0016")
+	NFE_ERROR_ORDER_PRICE_DIVERGENCE = form.text$("txnxa.0018")
+	NFE_ERROR_ITEM_PURCH_NOT_FOUND = form.text$("txnxa.0021")
+
+	table tbtnfe101
+
+|	db.retry.point()
+	select *
+	from btnfe100
+	where fire = :p.fire
+	selectdo
+							|#nxxsol000124.so
+|		_txnxx.dll0003.clear.nfe.message.log(btnfe100.fire, exception.message, exception.id)
+|		if exception.id <> 0 then
+|			abort.transaction()
+|			return(exception.id)
+|		endif					|#nxxsol000124.eo
+
+		| PARCEIRO DE NEGOCIO POR CNPJ (NFE_ERROR_PARTNER_NOT_FOUND)
+		txnxx.dll0003.get.business.partner.id(p.fire, v.bpid)
+		if v.bpid = "" then
+			b_NFE_ERROR_PARTNER_NOT_FOUND = true
+							|#nxxsol000124.so
+|			_txnxx.dll0003.save.nfe.message.log(	p.fire,
+|								NFE_ERROR_PARTNER_NOT_FOUND,
+|							|#nxxsol000012.sn
+|								0,
+|								txnxx.nfe.err.err.partn,
+|							|#nxxsol000012.en
+|								exception.message,
+|								exception.id)
+|			if exception.id <> 0 then
+|				abort.transaction()
+|				return(exception.id)
+|			endif				|#nxxsol000124.eo
+		endif
+
+		select *
+		from btnfe101
+		where btnfe101._index1 = {:p.fire, :p.line}
+		selectdo
+			tt.init.vars(	l.orno,		|#nxxsol000012.sn
+					l.pono,
+					v.conv,
+					error.message,
+					v.item,
+					v.nfcuni,
+					v.cuni,
+					l.dataMinimaEntrega,
+					l.dataMaximaEntrega,
+					l.quantity.invoice.converted,
+					l.cuqp,
+					l.seq.max,
+					error.id,
+					v.citg,
+					l.data.recebimento.planejada
+					)
+			b_NFE_ERROR_ITEM_NOT_FOUND = false
+			b_NFE_ERROR_UNIT_NOT_FOUND = false
+			b_NFE_ERROR_CONVERSION_NOT_FOUND = false
+			b_NFE_ERROR_XPED_NOT_FOUND = false
+			b_NFE_ERROR_ORDER_NOT_FOUND = false
+			b_NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND = false
+			b_NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE = false
+			b_NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY = false
+			b_NFE_ERROR_ORDER_DIVERGENCE_CNPJ = false
+			b_NFE_ERROR_ORDER_PRICE_DIVERGENCE = false
+
+				l.orno = btnfe101.conb
+				l.pono = btnfe101.coln		|#nxxsol000012.en
+
+	                | VERIFICA PEDIDO NO XML
+	                if isspace(trim$(l.orno)) then			|#NXXSOL000267.n
+	                	_txnxx.dll0003.save.nfe.message.log(p.fire,
+	                	NFE_ERROR_XPED_NOT_FOUND ,|& " Item " & trim$(str$(btnfe101.item)) & ".",
+	                	btnfe101.line,
+	                	txnxx.nfe.err.err.xped,
+	                	exception.message,
+	                	exception.id)		|#nxxsol000012.en
+	                	b_NFE_ERROR_XPED_NOT_FOUND = true
+
+	                endif
+
+	                | VERIFICA SE POSSUI ORDEM DE COMPRA
+                	select	tdpur401.*	|#nxxsol000012.sn
+                		,tdpur400.*
+                	from	tdpur401
+                	inner join	tdpur400
+                	on	tdpur400._index1 = {tdpur401.orno}
+                	where
+                		tdpur401._index1 = {	:l.orno,
+                					:l.pono}
+            		and 	tdpur401.qoor - tdpur401.qidl > 0
+            		and	tdpur400.hdst <> tdpur.hdst.cancelled
+            		as set with 1 rows
+			selectdo
+				v.item = tdpur401.item
+
+	                	ret = txnxx.dll0003.get.codification.item.purch.order(	btnfe101.fire,
+	                								btnfe101.line,
+	                								tdpur400.sfbp,
+	                								tdpur401.item
+	                								)
+	                	if ret <> 0 then
+	                		_txnxx.dll0003.save.nfe.message.log(
+	                		p.fire,
+	                		sprintf$(NFE_ERROR_ITEM_PURCH_NOT_FOUND, trim$(btnfe101.item), trim$(tdpur401.item)),
+	                		btnfe101.line,
+	                		txnxx.nfe.err.err.item,
+	                		exception.message,
+	                		exception.id)
+	                		b_NFE_ERROR_ITEM_NOT_FOUND = true
+	                	endif
+	                	| TODO: VERIFICA SE DATA DA ORDEM EH
+	                	| ANTERIOR A EMISSAO DA NF
+
+	                	if tdpur400.odat > btnfe100.oudt then
+					_txnxx.dll0003.save.nfe.message.log(
+	                		p.fire,
+	                		NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND & ". Ordem/linha: " & tdpur401.orno & "/" & str$(tdpur401.pono) & ".",| Item " & trim$(str$(btnfe101.item)) & ".",
+	                		btnfe101.line,
+	                		txnxx.nfe.err.err.order.date,
+	                		exception.message,
+	                		exception.id)
+					b_NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND = true
+	                	endif
+
+
+	                selectempty
+	                	b_NFE_ERROR_ORDER_NOT_FOUND = true
+				_txnxx.dll0003.save.nfe.message.log(
+								p.fire,
+				NFE_ERROR_ORDER_NOT_FOUND, |& " Item " & trim$(str$(btnfe101.item)) & ".",
+				btnfe101.line,
+				txnxx.nfe.err.err.order,
+				exception.message,
+				exception.id)
+				b_NFE_ERROR_ORDER_NOT_FOUND = true
+	                endselect
+
+	                if 	b_NFE_ERROR_ORDER_NOT_FOUND then
+	        	|Caso a ordem não tenha sido encontrada, avança para
+	        	|próximo
+	     	          	continue
+	                endif
+
+							|#nxxsol000135.so
+|			| SISTEMA DE CONDIFICACAO DE ITENS
+|			txnxx.dll0003.get.item(btnfe101.fire, btnfe101.line, v.bpid, v.item)
+|			if v.item = "" then
+|				_txnxx.dll0003.save.nfe.message.log(	p.fire,
+|				NFE_ERROR_ITEM_NOT_FOUND & btnfe101.item & ".",
+|				btnfe101.line,
+|				txnxx.nfe.err.err.item,
+|				exception.message,
+|				exception.id)		|#nxxsol000012.en
+|				b_NFE_ERROR_ITEM_NOT_FOUND = true
+|
+|				if exception.id <> 0 then
+|					abort.transaction()
+|					return(exception.id)
+|				endif
+|			endif				|#nxxsol000135.eo
+
+			if not b_NFE_ERROR_ITEM_NOT_FOUND then
+				| DE/PARA DE UNIDADE DE MEDIDA DA NOTA X UNIDADE NO LN
+				txnxxdll0003.get.icun(v.bpid, v.item, btnfe101.unit, v.nfcuni)
+				if v.nfcuni = "" then
+					_txnxx.dll0003.save.nfe.message.log(p.fire,
+					NFE_ERROR_UNIT_NOT_FOUND & " Parceiro (" & trim$(v.bpid) & ") Un. (" & trim$(btnfe101.unit) & ")." & " Item " & str$(btnfe101.item) & ".",
+					btnfe101.line,
+					txnxx.nfe.err.err.unit,
+					exception.message,
+					exception.id)		|#nxxsol000012.en
+					b_NFE_ERROR_UNIT_NOT_FOUND = true
+					if exception.id <> 0 then
+						abort.transaction()
+						return(exception.id)
+					endif
+				endif
+			endif
+
+			if not b_NFE_ERROR_ITEM_NOT_FOUND then
+				| CADASTRO DE FATOR DE CONVERSAO
+				v.citg = ""
+				select citg :v.citg, cuni :v.cuni from tcibd001 where item = :v.item selectdo endselect
+				error.message = ""
+				if v.item <> "" and v.nfcuni <> "" and v.cuni <> "" then
+			                txcomnxx001.get.conversion.factor(v.item, v.citg, v.cuni, v.nfcuni, v.conv, error.message, error.id)
+			                if error.message <> "" then
+			                	_txnxx.dll0003.save.nfe.message.log(p.fire,
+			                	NFE_ERROR_CONVERSION_NOT_FOUND & " De " & v.nfcuni & " para " & v.cuni & ".",
+			                	btnfe101.line,
+			                	txnxx.nfe.err.err.conversion,
+			                	exception.message,
+			                	exception.id)	|#nxxsol000012.en
+			                	b_NFE_ERROR_CONVERSION_NOT_FOUND = true
+			                	if exception.id <> 0 then
+							abort.transaction()
+							return(exception.id)
+						endif
+			                endif
+			        endif
+		        endif
+
+		        if not (b_NFE_ERROR_ORDER_NOT_FOUND) then
+
+		        ret = verify.cnpj(btnfe100.fire,l.orno)
+
+		        if ret = 0 then
+		        	_txnxx.dll0003.save.nfe.message.log(
+									p.fire,
+									sprintf$(NFE_ERROR_ORDER_DIVERGENCE_CNPJ, l.orno),
+									btnfe101.line,
+									txnxx.nfe.err.div.cnpj,
+									exception.message,
+									exception.id)
+				b_NFE_ERROR_ORDER_DIVERGENCE_CNPJ = true
+		        endif
+
+
+		        select	MAX(tdpur401.sqnb):l.seq.max
+		        from	tdpur401
+		        inner join	tdpur400
+                	on	tdpur400._index1 = {tdpur401.orno}
+		        where
+            		tdpur401._index1 = {	:l.orno,
+            					:l.pono}
+            		and 	tdpur401.qoor - tdpur401.qidl > 0
+            		and	tdpur400.hdst <> tdpur.hdst.cancelled
+                	selectdo
+                	endselect
+
+	        	select	tdpur401.*,
+	        		tdpur400.*
+                	from	tdpur401
+                	inner join	tdpur400
+                	on	tdpur400._index1 = {tdpur401.orno}
+                	where
+                		tdpur401._index1 = {	:l.orno,
+                					:l.pono,
+                					:l.seq.max}
+            		and 	tdpur401.qoor - tdpur401.qidl > 0
+            		and	tdpur400.hdst <> tdpur.hdst.cancelled
+            		selectdo
+
+            			if tdpur401.ddtd > 0 then
+            				l.data.recebimento.planejada = tdpur401.ddtd
+            			elif tdpur401.ddtc > 0 then
+            				l.data.recebimento.planejada = tdpur401.ddtc
+            			else
+            				l.data.recebimento.planejada = tdpur401.ddta
+            			endif
+
+				ret = txnxx.dll0003.item.tolerance.ranges(v.item,
+									  l.rtdp,
+									  l.rtdm,
+									  l.rtqp,
+									  l.rtqm,
+									  l.cuqp)
+
+	                	ret = utc.add( l.data.recebimento.planejada, 0, 0, l.rtdp, 0, 0, 0, l.dataMaximaEntrega )
+				ret = utc.add( l.data.recebimento.planejada, 0, 0, -l.rtdm, 0, 0, 0, l.dataMinimaEntrega )
+
+							|#nxxsol000148.so
+|				ret = utc.add( tdpur400.odat, 0, 0, l.rtdp, 0, 0, 0, l.dataMaximaEntrega )
+|				ret = utc.add( tdpur400.odat, 0, 0, -l.rtdm, 0, 0, 0, l.dataMinimaEntrega )
+							|#nxxsol000148.eo
+
+				if btnfe100.cdf_erel = tcyesno.yes then
+					if btnfe100.cdf_ered > l.dataMaximaEntrega then
+
+						_txnxx.dll0003.save.nfe.message.log(
+										p.fire,
+										sprintf$(NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE,
+										"maior",
+										l.rtdp,
+										trim$(tdpur401.item)),
+										btnfe101.line,
+										txnxx.nfe.err.delivery.date,
+										exception.message,
+										exception.id)
+					b_NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE = true
+
+					elif btnfe100.cdf_ered < l.dataMinimaEntrega then
+
+						_txnxx.dll0003.save.nfe.message.log(
+										p.fire,
+										sprintf$(NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE,
+										"menor",
+										l.rtdm,
+										trim$(tdpur401.item)),
+										btnfe101.line,
+										txnxx.nfe.err.delivery.date,
+										exception.message,
+										exception.id)
+						b_NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE = true
+					endif
+				endif
+
+				if b_NFE_ERROR_CONVERSION_NOT_FOUND = false
+				and b_NFE_ERROR_ITEM_NOT_FOUND = false
+				and b_NFE_ERROR_UNIT_NOT_FOUND = false
+				then
+
+					domain	btamtf  valor.unitario.item.nota
+					domain	btperc	maior.tolerancia.preco
+					domain	btperc	menor.tolerancia.preco
+					domain  btperc  preco.unitario.ordem
+
+					preco.unitario.ordem = tdpur401.pric |/tdpur401.qoor
+
+					l.quantity.invoice.converted = btnfe101.qnty * v.conv
+
+					if l.quantity.invoice.converted > 0 then
+						valor.unitario.item.nota = btnfe101.tamt/l.quantity.invoice.converted
+
+						select 	btibd001.ptop:maior.tolerancia.preco,
+							btibd001.pton:menor.tolerancia.preco,
+							btibd001.cuni
+						from	btibd001
+						where	btibd001._index1 = {:tdpur401.item}
+						selectdo
+							if (preco.unitario.ordem + maior.tolerancia.preco) < valor.unitario.item.nota then
+							_txnxx.dll0003.save.nfe.message.log(
+										p.fire,
+										sprintf$(NFE_ERROR_ORDER_PRICE_DIVERGENCE,
+										maior.tolerancia.preco,
+										btibd001.cuni),
+										btnfe101.line,
+										txnxx.nfe.err.pric,
+										exception.message,
+										exception.id)
+										b_NFE_ERROR_ORDER_PRICE_DIVERGENCE = true
+							elif (preco.unitario.ordem - menor.tolerancia.preco) > valor.unitario.item.nota then
+							NFE_ERROR_ORDER_PRICE_DIVERGENCE = form.text$("txnxa.0019")
+							_txnxx.dll0003.save.nfe.message.log(
+										p.fire,
+										sprintf$(NFE_ERROR_ORDER_PRICE_DIVERGENCE,
+										menor.tolerancia.preco,
+										btibd001.cuni),
+										btnfe101.line,
+										txnxx.nfe.err.pric,
+										exception.message,
+										exception.id)
+										b_NFE_ERROR_ORDER_PRICE_DIVERGENCE = true
+							endif
+						endselect
+
+						if l.quantity.invoice.converted > ((tdpur401.qoor - tdpur401.qidl)*((l.rtqp/100)+1)) then
+							NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY = form.text$("txnxa.0016")
+							_txnxx.dll0003.save.nfe.message.log(
+										p.fire,
+										sprintf$(NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY,
+										l.rtqp,
+										trim$(l.cuqp),
+										trim$(tdpur401.item)),
+										btnfe101.line,
+										txnxx.nfe.err.qnty.delivered,
+										exception.message,
+										exception.id)
+						elif l.quantity.invoice.converted < ((tdpur401.qoor - tdpur401.qidl)*(1-(l.rtqm/100))) then
+							NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY = form.text$("txnxa.0020")
+							_txnxx.dll0003.save.nfe.message.log(
+										p.fire,
+										sprintf$(NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_QUANTITY,
+										l.rtqm,
+										trim$(l.cuqp),
+										trim$(tdpur401.item)),
+										btnfe101.line,
+										txnxx.nfe.err.qnty.delivered,
+										exception.message,
+										exception.id)
+						endif
+					endif
+				endif
+
+
+
+			endselect
+			endif
+		endselect
+        selectempty
+	endselect
+
+	ret = update.field.btnfe100.errl(p.fire)
+
+|	long v.count					|#nxxsol000148.so
+|	select *
+|	from btnfe100 for update
+|	where fire = :p.fire
+|	selectdo
+|		select count(1) :v.count
+|		from	txnxa001
+||		from btnfe111
+|		where fire = :btnfe100.fire
+|		selectdo
+|		endselect
+|
+|		exception.id = dal.change.object("btnfe100")
+|		if exception.id <> 0 then
+|			abort.transaction()
+|			return(exception.id)
+|		endif
+|		if v.count > 0 then
+|			dal.set.field("btnfe100.errl", btyesno.yes)
+|		else
+|			dal.set.field("btnfe100.errl", btyesno.no)
+|		endif
+|	endselect
+|	exception.id = dal.save.object("btnfe100")
+|	if exception.id <> 0 then
+|		abort.transaction()
+|		return(exception.id)
+|	endif						|#nxxsol000148.eo
+|	commit.transaction()
+
+	return(0)
+}
+
+|#NXXSOL000267.sn
+|******************************************************************************
+|* by.line.nfse
+|******************************************************************************
+function extern long txnxxdll0003.check.fiscal.doc.divergences.by.line.nfse(
+					domain btorno p.fire,
+					domain tcpono p.line,
+					ref domain tcmcs.s999 exception.message,
+					ref long exception.id)
+{
+FunctionUsage
+Expl:   Validates divergences between a service invoice (NFS-e,
+        btnfe100.fdmo = 90) and the purchase order lines linked to it in
+        txnxa005.
+        For each link: the purchase order line must exist and not be cancelled,
+        the order must not be dated after the invoice issue date,
+        and, when the invoice was released (cdf_erel = yes), the release date
+        (cdf_ered) must fall within the item delivery tolerance (rtdp / rtdm)
+        around the planned receipt date of the order line.
+        For each distinct order: the supplier must match the supplier of the
+        other orders, and the invoice CNPJ must match the order supplier CNPJ.
+        The partner item mapping (tcibd004) is not checked: the link already
+        points to the purchase order line, and one service code (cTribNac) can
+        refer to different items in different order lines.
+        After the loop: the invoice total (btnfe101.tamt) must fall within the
+        range given by the sum of open quantity (qoor - qidl) x price of the
+        linked lines, using the item price tolerance (ptop / pton).
+Pre:    - Links must be stored in txnxa005 for the invoice.
+        - The previous message log must already be cleared by the caller.
+Post:   - Errors are written to the log (txnxa001) through
+          _txnxx.dll0003.save.nfe.message.log.
+        - btnfe100.errl is updated.
+        - No commit is done here. The caller commits.
+Input:  p.fire (domain btorno): Fiscal reference of the invoice.
+        p.line (domain tcpono): Invoice line number.
+        exception.message (ref domain tcmcs.s999): Error message output.
+        exception.id (ref long): Error identifier output.
+Output: btnfe100.errl set to yes when there is any record in txnxa001.
+Return: 0 : Successful execution.
+        <> 0 : Error while writing the log or updating errl; the transaction
+        was already aborted.
+EndFunctionUsage
+	domain btnfe.ssit NFE_ERROR_ORDER_NOT_INFORMED
+	domain btnfe.ssit NFE_ERROR_ORDER_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND
+	domain btnfe.ssit NFE_ERROR_ORDER_DIVERGENCE_CNPJ
+	domain btnfe.ssit NFE_ERROR_SUPPLIER_DIVERGENCE
+	domain btnfe.ssit NFE_ERROR_TOTAL_DIVERGENCE
+	domain btnfe.ssit NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE
+
+	long		ret
+	long		l.vinculos		|Quantidade de vínculos da linha
+	long		l.nao.encontrados	|Vínculos cujo pedido não existe ou está cancelado
+	long		l.seq.max		|Última sequência da linha do pedido
+	domain		tcorno		l.orno
+	domain		tcpono		l.pono
+	domain		tccom.bpid	l.bpid.primeiro	|Fornecedor da primeira ordem
+	domain		tccom.bpid	l.bpid.ordem	|Fornecedor da ordem atual
+	double		l.saldo			|qoor - qidl do vínculo
+	double		l.ptop			|Tolerância de preço para mais (por unidade)
+	double		l.pton			|Tolerância de preço para menos (por unidade)
+	double		l.total.nota		|Total da NFS-e
+	double		l.total.pedidos		|Soma de saldo x preço
+	double		l.total.minimo		|Soma de saldo x (preço - pton)
+	double		l.total.maximo		|Soma de saldo x (preço + ptop)
+	double		l.arredondamento	|Folga para diferença de arredondamento
+	domain		tcmcs.nods	l.rtdp		|Tolerância de entrega em dias, para mais
+	domain		tcmcs.nods	l.rtdm		|Tolerância de entrega em dias, para menos
+	domain		tcperc		l.rtqp		|Não usado (retorno de item.tolerance.ranges)
+	domain		tcperc		l.rtqm		|Não usado (retorno de item.tolerance.ranges)
+	domain		tccuni		l.cuqp		|Não usado (retorno de item.tolerance.ranges)
+	domain		tcdate		l.data.recebimento.planejada
+	domain		tcdate		l.dataMaximaEntrega
+	domain		tcdate		l.dataMinimaEntrega
+
+	table	tbtnfe101
+
+	tt.init.vars(	ret,
+			l.vinculos,
+			l.nao.encontrados,
+			l.seq.max,
+			l.orno,
+			l.pono,
+			l.bpid.primeiro,
+			l.bpid.ordem,
+			l.saldo,
+			l.ptop,
+			l.pton,
+			l.total.nota,
+			l.total.pedidos,
+			l.total.minimo,
+			l.total.maximo,
+			l.arredondamento,
+			l.rtdp,
+			l.rtdm,
+			l.rtqp,
+			l.rtqm,
+			l.cuqp,
+			l.data.recebimento.planejada,
+			l.dataMaximaEntrega,
+			l.dataMinimaEntrega)
+
+	l.arredondamento = 0.005
+
+	NFE_ERROR_ORDER_NOT_INFORMED = form.text$("txnxa.0029")
+	NFE_ERROR_ORDER_NOT_FOUND = form.text$("txnxa.0006")
+	NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND = form.text$("txnxa.0007")
+	NFE_ERROR_ORDER_DIVERGENCE_CNPJ = form.text$("txnxa.0017")
+	NFE_ERROR_SUPPLIER_DIVERGENCE = form.text$("txnxa.0027")
+	NFE_ERROR_TOTAL_DIVERGENCE = form.text$("txnxa.0028")
+	NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE = form.text$("txnxa.0015")
+
+	|Carrega a NF: data de emissão (oudt), indicador de liberação (cdf_erel)
+	|e data de liberação (cdf_ered)
+	select	btnfe100.oudt,
+		btnfe100.cdf_erel,
+		btnfe100.cdf_ered
+	from	btnfe100
+	where	btnfe100._index1 = {:p.fire}
+	selectdo
+	endselect
+
+	|Total da NFS-e: linha única da nota
+	select	btnfe101.tamt:l.total.nota
+	from	btnfe101
+	where	btnfe101._index1 = {:p.fire, :p.line}
+	selectdo
+	endselect
+
+	|Sem nenhum vínculo: ordem não informada no xInfComp (a NFS-e não tem xPed)
+	select	count(1):l.vinculos
+	from	txnxa005
+	where	txnxa005._index1 = {:p.fire}
+	selectdo
+	endselect
+
+	if l.vinculos = 0 then
+		_txnxx.dll0003.save.nfe.message.log(	p.fire,
+							NFE_ERROR_ORDER_NOT_INFORMED,
+							p.line,
+							txnxx.nfe.err.err.xped,
+							exception.message,
+							exception.id)
+		if exception.id <> 0 then
+			abort.transaction()
+			return(exception.id)
+		endif
+	endif
+
+	|--------------------------------------------------------------------------
+	|Percorre cada linha de pedido vinculada
+	|--------------------------------------------------------------------------
+	select	txnxa005.orno,
+		txnxa005.pono
+	from	txnxa005
+	where	txnxa005._index1 = {:p.fire}
+	selectdo
+		|Copia a chave: os selects seguintes não podem alterar o loop
+		l.orno = txnxa005.orno
+		l.pono = txnxa005.pono
+
+		|Última sequência da linha do pedido, mesmo critério da by.line,
+		|mas SEM filtro de saldo: linha sem saldo entra na soma com valor zero
+		l.seq.max = 0
+		select	MAX(tdpur401.sqnb):l.seq.max
+		from	tdpur401
+		inner join	tdpur400
+		on	tdpur400._index1 = {tdpur401.orno}
+		where	tdpur401._index1 = {	:l.orno,
+						:l.pono}
+		and	tdpur400.hdst <> tdpur.hdst.cancelled
+		selectdo
+		endselect
+
+		select	tdpur401.*,
+			tdpur400.*
+		from	tdpur401
+		inner join	tdpur400
+		on	tdpur400._index1 = {tdpur401.orno}
+		where	tdpur401._index1 = {	:l.orno,
+						:l.pono,
+						:l.seq.max}
+		and	tdpur400.hdst <> tdpur.hdst.cancelled
+		selectdo
+			|De/para do item (tcibd004) não é verificado na NFS-e: o vínculo já
+			|aponta a linha da OC, e um mesmo cTribNac pode corresponder a itens
+			|diferentes em linhas diferentes (tcibd004 só aceita um item por aitc)
+
+			|(a) Pedido posterior à emissão da NF
+			if tdpur400.odat > btnfe100.oudt then
+				_txnxx.dll0003.save.nfe.message.log(
+					p.fire,
+					NFE_ERROR_ORDER_POST_AFTER_NF_NOT_FOUND &
+					". Ordem/linha: " & trim$(l.orno) & "/" &
+					str$(l.pono) & ".",
+					p.line,
+					txnxx.nfe.err.err.order.date,
+					exception.message,
+					exception.id)
+				if exception.id <> 0 then
+					abort.transaction()
+					return(exception.id)
+				endif
+			endif
+
+			|(b) Janela de entrega, mesmo critério da by.line:
+			|    data planejada = ddtd, senão ddtc, senão ddta
+			|    janela = data planejada - rtdm dias até + rtdp dias
+			|    Só valida se a nota foi liberada (cdf_erel = yes)
+			if tdpur401.ddtd > 0 then
+				l.data.recebimento.planejada = tdpur401.ddtd
+			elif tdpur401.ddtc > 0 then
+				l.data.recebimento.planejada = tdpur401.ddtc
+			else
+				l.data.recebimento.planejada = tdpur401.ddta
+			endif
+
+			l.rtdp = 0
+			l.rtdm = 0
+			ret = txnxx.dll0003.item.tolerance.ranges(tdpur401.item,
+								  l.rtdp,
+								  l.rtdm,
+								  l.rtqp,
+								  l.rtqm,
+								  l.cuqp)
+
+			ret = utc.add(l.data.recebimento.planejada, 0, 0, l.rtdp, 0, 0, 0, l.dataMaximaEntrega)
+			ret = utc.add(l.data.recebimento.planejada, 0, 0, -l.rtdm, 0, 0, 0, l.dataMinimaEntrega)
+
+			if btnfe100.cdf_erel = tcyesno.yes then
+				if btnfe100.cdf_ered > l.dataMaximaEntrega then
+					_txnxx.dll0003.save.nfe.message.log(
+						p.fire,
+						sprintf$(NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE,
+							"maior",
+							l.rtdp,
+							trim$(tdpur401.item)) &
+						" Ordem/linha: " & trim$(l.orno) & "/" &
+						str$(l.pono) & ".",
+						p.line,
+						txnxx.nfe.err.delivery.date,
+						exception.message,
+						exception.id)
+					if exception.id <> 0 then
+						abort.transaction()
+						return(exception.id)
+					endif
+				elif btnfe100.cdf_ered < l.dataMinimaEntrega then
+					_txnxx.dll0003.save.nfe.message.log(
+						p.fire,
+						sprintf$(NFE_ERROR_ORDER_DIVERGENCE_DELIVERY_DATE,
+							"menor",
+							l.rtdm,
+							trim$(tdpur401.item)) &
+						" Ordem/linha: " & trim$(l.orno) & "/" &
+						str$(l.pono) & ".",
+						p.line,
+						txnxx.nfe.err.delivery.date,
+						exception.message,
+						exception.id)
+					if exception.id <> 0 then
+						abort.transaction()
+						return(exception.id)
+					endif
+				endif
+			endif
+
+			|(c) Acumula os totais do vínculo
+			|    Saldo por quantidade. Saldo negativo conta como zero.
+			l.saldo = tdpur401.qoor - tdpur401.qidl
+			if l.saldo < 0 then
+				l.saldo = 0
+			endif
+
+			|Tolerância de preço do item. Sem cadastro = sem tolerância.
+			l.ptop = 0
+			l.pton = 0
+			select	btibd001.ptop:l.ptop,
+				btibd001.pton:l.pton
+			from	btibd001
+			where	btibd001._index1 = {:tdpur401.item}
+			selectdo
+			endselect
+
+			l.total.pedidos = l.total.pedidos + (l.saldo * tdpur401.pric)
+			l.total.minimo = l.total.minimo + (l.saldo * (tdpur401.pric - l.pton))
+			l.total.maximo = l.total.maximo + (l.saldo * (tdpur401.pric + l.ptop))
+		selectempty
+			|Pedido/linha inexistente ou cancelado: registra e segue para o
+			|próximo vínculo (não interrompe a NF)
+			l.nao.encontrados = l.nao.encontrados + 1
+			_txnxx.dll0003.save.nfe.message.log(
+				p.fire,
+				NFE_ERROR_ORDER_NOT_FOUND &
+				" Ordem/linha: " & trim$(l.orno) & "/" &
+				str$(l.pono) & ".",
+				p.line,
+				txnxx.nfe.err.err.order,
+				exception.message,
+				exception.id)
+			if exception.id <> 0 then
+				abort.transaction()
+				return(exception.id)
+			endif
+		endselect
+	endselect
+
+	|--------------------------------------------------------------------------
+	|Fornecedor único e CNPJ: uma vez por ordem distinta.
+	|Segunda passada agrupada por ordem. Ordem cancelada ou inexistente não
+	|entra (o erro de "ordem não encontrada" já foi gravado no loop acima).
+	|--------------------------------------------------------------------------
+	select	txnxa005.orno:l.orno
+	from	txnxa005
+	where	txnxa005._index1 = {:p.fire}
+	group by txnxa005.orno
+	selectdo
+		l.bpid.ordem = ""
+		select	tdpur400.sfbp:l.bpid.ordem
+		from	tdpur400
+		where	tdpur400._index1 = {:l.orno}
+		and	tdpur400.hdst <> tdpur.hdst.cancelled
+		selectdo
+			|Fornecedor único entre as ordens
+			if isspace(l.bpid.primeiro) then
+				l.bpid.primeiro = l.bpid.ordem
+			elif l.bpid.ordem <> l.bpid.primeiro then
+				_txnxx.dll0003.save.nfe.message.log(
+					p.fire,
+					sprintf$(NFE_ERROR_SUPPLIER_DIVERGENCE, trim$(l.orno)),
+					p.line,
+					txnxx.nfe.err.err.div.supplie,
+					exception.message,
+					exception.id)
+				if exception.id <> 0 then
+					abort.transaction()
+					return(exception.id)
+				endif
+			endif
+
+			|CNPJ da NF contra o do fornecedor da ordem (0 = divergente)
+			ret = verify.cnpj(p.fire, l.orno)
+			if ret = 0 then
+				_txnxx.dll0003.save.nfe.message.log(
+					p.fire,
+					sprintf$(NFE_ERROR_ORDER_DIVERGENCE_CNPJ, trim$(l.orno)),
+					p.line,
+					txnxx.nfe.err.div.cnpj,
+					exception.message,
+					exception.id)
+				if exception.id <> 0 then
+					abort.transaction()
+					return(exception.id)
+				endif
+			endif
+		endselect
+	endselect
+
+	|--------------------------------------------------------------------------
+	|Teste do total
+	|Só roda se todos os vínculos foram encontrados. Se algum não existe, o
+	|total dos pedidos fica incompleto e o erro já está no log.
+	|Linha sem saldo conta como zero, então faz o total deixar de bater.
+	|--------------------------------------------------------------------------
+	if l.vinculos > 0 and l.nao.encontrados = 0 then
+		if l.total.nota < (l.total.minimo - l.arredondamento)
+		or l.total.nota > (l.total.maximo + l.arredondamento) then
+			_txnxx.dll0003.save.nfe.message.log(
+				p.fire,
+				sprintf$(NFE_ERROR_TOTAL_DIVERGENCE,
+					trim$(str$(l.total.nota)),
+					trim$(str$(l.total.pedidos)),
+					trim$(str$(l.total.minimo)),
+					trim$(str$(l.total.maximo))),
+				p.line,
+				txnxx.nfe.err.err.div.total,
+				exception.message,
+				exception.id)
+			if exception.id <> 0 then
+				abort.transaction()
+				return(exception.id)
+			endif
+		endif
+	endif
+
+	|Atualiza o indicador de erro (btnfe100.errl) com base no log
+	ret = update.field.btnfe100.errl(p.fire)
+	if ret <> 0 then
+		|update.field.btnfe100.errl já abortou a transação; propaga o erro
+		|para o orquestrador, que testa exception.id
+		exception.id = ret
+	endif
+
+	return(ret)
+}
+|#NXXSOL000267.en
+
+function extern long txnxx.dll0003.item.tolerance.ranges(domain tcitem p.item,
+							 ref domain tcmcs.nods	p.rtdp,
+							 ref domain tcmcs.nods	p.rtdm,
+							 ref domain tcperc p.rtqp,
+							 ref domain tcperc p.rtqm,
+							 ref domain tccuni p.cuqp)
+{
+
+	select	rtdp:p.rtdp,
+		rtdm:p.rtdm,
+		rtqp:p.rtqp,
+		rtqm:p.rtqm,
+		cuqp:p.cuqp
+	from	tdipu001
+	where	tdipu001._index1 = {:p.item}
+	selectdo
+		return(1)
+	endselect
+	return(0)
+}
+
+function extern long txnxxdll0003.get.icun(
+	domain tccom.bpid p.bpid,
+	domain tcitem p.item,
+	domain btmcs.str6 p.ecun,
+	ref domain tccuni p.icun)
+{
+	p.icun = ""
+	select icun :p.icun
+	from btmcs810
+	where bpid = :p.bpid
+	  and item = :p.item
+	  and ecun = :p.ecun
+	selectdo
+	selectempty
+		select icun :p.icun
+		from btmcs810
+		where bpid = :p.bpid
+		  and item = " "
+		  and ecun = :p.ecun
+		selectdo
+		selectempty
+			select icun :p.icun
+			from btmcs810
+			where bpid = " "
+			  and item = :p.item
+			  and ecun = :p.ecun
+			selectdo
+			selectempty
+				select icun :p.icun
+				from btmcs810
+				where bpid = " "
+				  and item = " "
+				  and ecun = :p.ecun
+				selectdo
+				selectempty
+				endselect
+			endselect
+		endselect
+	endselect
+	return(0)
+}
+
+function extern long txnxx.dll0003.get.business.partner.id(
+	domain btorno p.fire,
+	ref domain tccom.bpid p.bpid)
+{
+	table tbtnfe100, tbtcom130
+
+	select tdpur400.sfbp:p.bpid
+	from btnfe101
+	inner join tdpur401
+	on	tdpur401._index1 = {	btnfe101.conb,
+					btnfe101.coln}
+	inner join tdpur400 on tdpur400._index1 = {tdpur401.orno}
+	where	tdpur401.qoor - tdpur401.qidl > 0
+	and	tdpur400.hdst <> tdpur.hdst.cancelled
+	and	btnfe101.fire = :p.fire
+	selectdo
+		return(0)
+	endselect
+
+	return(0)
+
+|	select *					|#nxxsol000087.so
+|	from btnfe100
+|	where fire = :p.fire
+|	selectdo
+|		select *
+|		from btcom130
+|		where fovn = :btnfe100.fovn
+|		selectdo
+|			select bpid :p.bpid
+|			from btcom133
+|			where cadr = :btcom130.cadr
+|			  and btcom133.amsk(7) = btyesno.yes
+|			selectdo
+|			endselect
+|		endselect
+|	endselect
+|
+|	return(0)					|#nxxsol000087.eo
+}
+
+function extern long txnxx.dll0003.get.item(domain btorno p.fire,
+	domain btlino p.line,
+	domain tccom.bpid p.bpid,
+	ref domain tcitem p.item)
+{
+
+
+
+	p.item = ""
+
+	domain tccitt v.fcitt
+	v.fcitt = "001"						|#nxxsol000017.o
+
+	|select	citt:v.fcitt				|#nxxsol000017.sn
+	|from	btnfe000
+	|where	btnfe000._index1 = {0}
+	|selectdo
+	|endselect					|#nxxsol000017.en
+
+	table tbtnfe101
+
+	select *
+	from btnfe101
+	where fire = :p.fire
+	  and line = :p.line
+	selectdo
+		select item :p.item
+		from tcibd004
+		where citt = :v.fcitt |(select citt from btnfe000 where indt = 0) |"001"
+		  and bpid = :p.bpid
+		  and aitc = :btnfe101.item
+		selectdo
+		endselect
+	endselect
+	return(0)
+}
+
+function extern long txnxx.dll0003.get.codification.item.purch.order(	domain btorno p.fire,
+									domain btlino p.line,
+									domain tccom.bpid p.bpid,
+									domain tcitem p.item.purch.order)
+{
+FunctionUsage
+Expl:   Retrieves the internal item codification based on a purchase order item,
+business partner, and reference data from fiscal document information.
+Pre:    Valid input parameters must be provided for fiscal reference (fire),
+line (line), business partner (bpid), and purchase order item.
+Relevant records should exist in tbtnfe101 and tcibd004 to allow successful mapping.
+Post:   No database updates are performed.
+The output parameter p.item may be populated if a match is found; otherwise, it
+remains empty.
+Input:
+p.fire               - Fiscal document reference identifier
+p.line               - Line number within the fiscal document
+p.bpid               - Business partner identifier
+p.item.purch.order   - Purchase order item to be mapped
+p.item               - Reference parameter to store the resulting internal item
+Output:
+p.item               - Internal item code retrieved from tcibd004 when a match is found
+Return:
+0  - Successful retrieval of the internal item
+-1 - No matching record found in the queried tables
+EndFunctionUsage
+
+	domain tccitt v.fcitt
+	v.fcitt = "001"
+
+	table tbtnfe101
+
+	select *
+	from btnfe101
+	where fire = :p.fire
+	  and line = :p.line
+	selectdo
+		select item
+		from tcibd004
+		where trim(citt) = trim(:v.fcitt)
+		  and trim(bpid) = trim(:p.bpid)
+		  and trim(item) = trim(:p.item.purch.order)
+		  and trim(aitc) = trim(:btnfe101.item)
+		selectdo
+			return(0)
+		endselect
+	endselect
+	return(-1)
+}
+
+function extern long txnxx.dll0003.verify.purchase.order(domain	tcorno p.orno,
+							domain	tcpono p.pono,
+							ref domain tcmcs.str256m o.error)
+{
+FunctionUsage
+Expl:   Validates whether the specified purchase order line exists, is not cancelled,
+        and still has an open quantity (ordered quantity greater than delivered quantity).
+
+Pre:    The purchase order header (tdpur400) and its corresponding line (tdpur401)
+        must exist. No explicit table locking is required before calling this function.
+
+Post:   No database data is modified. The function performs validation only.
+
+Input:
+        - p.orno : Purchase order number to be validated.
+        - p.pono : Purchase order line (position) number to be validated.
+
+Output:
+        - o.error : Formatted error message indicating that the purchase order
+                    or line is not valid or has no open quantity. This parameter
+                    is filled only when the validation fails.
+
+Return: Returns 1 (true) when the purchase order line exists, the purchase order
+        is not cancelled, and an open quantity is available.
+        Returns 0 (false) when the validation fails.
+EndFunctionUsage
+
+	domain tcmcs.str94 l.message
+	l.message = ""
+
+	select	tdpur401.*
+	from	tdpur401
+	inner join	tdpur400
+	on	tdpur400._index1 = {tdpur401.orno}
+	where
+		tdpur401._index1 = {	:p.orno,
+					:p.pono}
+	and 	tdpur401.qoor - tdpur401.qidl > 0
+	and	tdpur400.hdst <> tdpur.hdst.cancelled
+	selectdo
+		return(1)
+	selectempty
+		select	tdpur401.*
+		from	tdpur401
+		inner join	tdpur400
+		on	tdpur400._index1 = {tdpur401.orno}
+		where
+			tdpur401._index1 = {	:p.orno}
+		and 	tdpur401.qoor - tdpur401.qidl > 0
+		and	tdpur400.hdst <> tdpur.hdst.cancelled
+		selectdo
+			o.error = "Selecione uma linha válida para a ordem "&trim$(p.orno)
+			return(0)
+		selectempty
+			l.message = form.text$("txnxa.0008")
+			o.error = form.text$("txnxa.0008")
+			|o.error = sprintf$(l.message,p.orno,p.pono)
+			return(0)
+		endselect
+	endselect
+		return(0)
+}
+
+function extern long txnxx.dll0003.check.fiscal.receipt.btnfe100(domain btorno p.fire,
+								ref domain tcmcs.str256m o.error)
+{
+FunctionUsage
+Expl:   Checks whether a fiscal receipt already exists for the given fiscal
+        reference. If a fiscal receipt is found, the function returns an error
+        indicating that the fiscal document is already associated.
+
+Pre:    The fiscal receipt reference (btnfe100) must exist in the system.
+        No explicit table locking is required before calling this function.
+
+Post:   No database data is modified. The function performs a validation check only.
+
+Input:
+        - p.fire : Fiscal reference number to be validated.
+
+Output:
+        - o.error : Formatted error message informing that a fiscal receipt
+                    already exists for the given fiscal reference. This parameter
+                    is filled only when a fiscal receipt is found.
+
+Return: Returns 1 (true) when no fiscal receipt is associated with the given
+        fiscal reference.
+        Returns 0 (false) when a fiscal receipt already exists.
+EndFunctionUsage
+
+	domain 	tcmcs.str94 l.message
+	domain	btorno	l.fiscal.receipt
+
+	l.message = ""
+	l.fiscal.receipt = ""
+
+	select	btnfe100.frec:l.fiscal.receipt
+	from	btnfe100
+	where	btnfe100._index1 = {:p.fire}
+	and	btnfe100.frec = ""
+	selectdo
+		return(1)
+	endselect
+
+	l.message = form.text$("txnxa.0009")
+	o.error = sprintf$(l.message,p.fire,l.fiscal.receipt)
+	return(0)
+}
+
+function extern long txnxx.dll0003.update.purchase.order.btnfe101(domain btorno p.fire,
+								domain	btlino p.lino,
+								domain	btmcs.str15 p.conb,
+								domain	btmcs.long6 p.coln)
+{
+FunctionUsage
+Expl:   Updates the purchase order fiscal information in the BTNFE101 table
+        for the specified fiscal reference and line. The function updates
+        the contract number and contract line and saves the changes using
+        the DAL.
+
+Pre:    A record for the given fiscal reference and line (btnfe101) must exist.
+        The calling process must allow database update operations.
+
+Post:   The contract number and contract line fields of the BTNFE101 record
+        are updated and committed when the operation is successful.
+
+Input:
+        - p.fire : Fiscal reference number identifying the purchase order.
+        - p.lino : Line number associated with the fiscal reference.
+        - p.conb : Contract number to be updated.
+        - p.coln : Contract line number to be updated.
+
+Output:
+        - None.
+
+Return: Returns 1 when the update and commit are completed successfully.
+        Returns a non-zero DAL error code when the update fails and the
+        transaction is aborted.
+        Returns -1 when no record is found for the given fiscal reference
+        and line.
+EndFunctionUsage
+	long	l.ret
+
+	l.ret = 0
+
+	l.ret = dal.get.object(	"btnfe101", true,
+				"btnfe101.fire", p.fire,
+				"btnfe101.line", p.lino)
+
+	dal.set.field("btnfe101.conb", p.conb)
+	dal.set.field("btnfe101.coln", p.coln)
+	l.ret = dal.save.object("btnfe101")
+
+	if l.ret <> 0 then
+		mess("txbgc0250.003",1,"btnfe101")
+		abort.transaction()
+		return(l.ret)
+	else
+		l.ret  = commit.transaction()
+		return(1)
+	endif
+
+	mess("lpbras0227", 1,p.fire)
+
+	return(-1)
+}
+
+function extern long txnxx.dll0003.validate.update(	domain	btmcs.str15	p.orno,
+							domain	btmcs.long6	p.coln,
+							domain	btorno		p.fire)
+{
+FunctionUsage
+Expl:   Performs validation checks before updating a purchase order line.
+        The function verifies whether the purchase order and line are valid
+        and checks if the fiscal receipt reference can be used.
+
+Pre:    The purchase order (p.orno) and purchase order line (p.coln)
+        must exist in the system.
+        The fiscal reference (p.fire) may be provided for validation.
+        No explicit table locking is required before calling this function.
+
+Post:   No database data is modified.
+        The function performs validation checks only and sets an error
+        message when a validation fails.
+
+Input:
+        - p.orno : Purchase order number.
+        - p.coln : Purchase order line number.
+        - p.fire : Fiscal reference number to be validated.
+
+Output:
+        - o.error : Formatted error message describing the validation failure.
+                    This message is set internally using dal.set.error.message
+                    when a validation error occurs.
+
+Return: Returns 1 (true) when all validations are successful.
+        Returns 0 (false) when at least one validation fails.
+EndFunctionUsage
+
+	long	l.ret
+	domain tcmcs.str256m l.error
+
+	l.error = ""
+	l.ret = 0
+
+	l.ret = txnxx.dll0003.verify.purchase.order(	p.orno,
+							p.coln,
+							l.error)
+	if l.ret = 0 then
+		|dal.set.error.message("@"&l.error)
+		message(l.error)
+		return(0)
+	endif
+
+							|#nxxsol000048.so
+|	l.ret = txnxx.dll0003.check.fiscal.receipt.btnfe100(	p.fire,
+|								l.error)
+|	if l.ret = 0 then
+|		dal.set.error.message(l.error)
+||		message(l.error)
+|		return(0)
+|	endif						|#nxxsol000048.eo
+
+	return(1)
+}
+
+function extern boolean txnxx.dll0003.validate.sales.order(	domain	btmcs.str15	p.orno)
+{
+	select	tdpur401.*
+	from	tdpur401
+	inner join	tdpur400
+	on	tdpur400._index1 = {tdpur401.orno}
+	where
+		tdpur400._index1 = {:p.orno}
+	and 	tdpur401.qoor - tdpur401.qidl > 0
+	and	tdpur400.hdst <> tdpur.hdst.cancelled
+	selectdo
+
+	selectempty
+		message("Selecione uma ordem de compra cujas linhas ainda tenham entregas a receber")
+		return(false)
+	endselect
+	return(true)
+}
+
+
+function extern long txnxx.dll0003.createPartnerItemMapping(
+						domain tccom.bpid p.bpid,
+						domain	tcitem	p.item,
+						domain	tcaitm	p.aitc,
+						domain	tcitm.dscr p.aitd)
+{
+FunctionUsage
+Expl:   Creates a business partner–item mapping by inserting a new record
+        into the item identification table (tcibd004).
+        The function associates an internal item with a partner-specific
+        item code and description.
+
+Pre:    The business partner (p.bpid) must exist in the system.
+        The internal item (p.item) must exist.
+        The partner item code (p.aitc) and description (p.aitd) must be provided.
+        No prior record with the same key values must exist in tcibd004.
+        The function manages its own transaction control.
+
+Post:   A new record is created in table tcibd004 when the operation succeeds.
+        If an error occurs during creation or save, the transaction is aborted
+        and no data is committed.
+
+Input:
+        - p.bpid : Business partner identification.
+        - p.item : Internal item code.
+        - p.aitc : Partner-specific item code.
+        - p.aitd : Partner-specific item description.
+
+Output:
+        None.
+
+Return: Returns 1 (true) when the mapping is successfully created and committed.
+        Returns 0 (false) when the creation fails and the transaction is aborted.
+	Returns -1 The Partner Mapping already exists and is updated
+EndFunctionUsage
+	long	l.ret
+	domain	btcitt	l.citt
+	domain	tcitem	l.item
+
+	db.retry.point()
+
+	string inicio_item(9)	|Sinaliza o inicio do item
+	inicio_item = "         "
+
+	l.item = inicio_item&trim$(p.item)
+
+	l.citt = "001"
+	l.ret = 0
+
+	|select	citt:l.citt
+	|from	btnfe000
+	|where	btnfe000._index1 = {0}
+	|selectdo
+	|endselect
+
+	|Verifica se permite descrição longa
+	select	*
+	from	tcibd999
+	where	tcibd999._index1 = {0}
+	and	tcibd999.ldsc = tcyesno.no
+	selectdo
+		p.aitd = str.substring$(p.aitd,
+					-1,
+					30)
+	endselect
+
+
+	if isspace(l.citt) then
+		|message("Sistema de código de item padrão está vazio, favor verificar na btnfe0100m000")
+		mess("txnxa.0012",1)
+		return(0)
+	endif
+
+	select	*
+	from	tcibd004 for update
+	where	tcibd004._index1 = {:l.citt, :p.bpid, :l.item}
+	selectdo
+		|Verifica se ja existe, nesse caso atualiza
+		l.ret = dal.change.object("tcibd004")
+		dal.set.field("tcibd004.aitc",p.aitc)
+		l.ret = dal.save.object("tcibd004")
+		commit.transaction()
+		return(-1)
+	endselect
+
+	l.ret = dal.new.object("tcibd004")
+
+	p.aitd = trim$(p.aitd)
+	p.aitc = trim$(p.aitc)
+
+	dal.set.field("tcibd004.citt",l.citt)
+	dal.set.field("tcibd004.bpid",p.bpid)
+	dal.set.field("tcibd004.item",l.item)
+	dal.set.field("tcibd004.aitc",p.aitc)
+	dal.set.field("tcibd004.aitd",p.aitd)
+
+	l.ret = dal.save.object("tcibd004")
+
+	if	l.ret <> 0 then
+		abort.transaction()
+		return(0)
+	endif
+	|message("De para do item criado com sucesso!")
+	commit.transaction()
+	return(1)
+}
+
+function extern long txnxx.dll0001.compose.fiscal.note(domain btorno p.fire,
+                                                        domain tccom.bpid p.bpid,
+                                                        ref domain btmcs.s999m oExceptionMessage mb,
+                                                        ref long oExceptionID)
+{
+        long v.ret
+        table tbtftb001, tbtnfe100, twhinh310, twhinh312
+
+        select *
+        from btnfe100
+        where fire = :p.fire
+        selectdo
+        endselect
+
+        domain tcpksp v.psno
+        v.psno = str$(btnfe100.docn)
+        domain btncmp iLogisticCompany
+        iLogisticCompany = get.logistic.compnr()
+        domain btlogn iLogin
+        iLogin = logname$
+        boolean iMarkToLink
+        iMarkToLink = true
+        domain btinh.shpm iMarkReceiptArray(100) fixed
+        domain btpono iMarkReceiptLineArray(100)
+        long iMarkReceiptArrayLength
+        iMarkReceiptArrayLength = 0
+        select *
+        from whinh310
+        where sfbp = :p.bpid
+          and dino = :v.psno
+        selectdo
+                select *
+                from whinh312
+                where rcno = :whinh310.rcno
+                selectdo
+                        iMarkReceiptArrayLength = iMarkReceiptArrayLength + 1
+                        iMarkReceiptArray(1,iMarkReceiptArrayLength) = whinh312.rcno
+                        iMarkReceiptLineArray(iMarkReceiptArrayLength) = whinh312.rcln
+                endselect
+        endselect
+
+        boolean iLinkToFiscalDocument
+        iLinkToFiscalDocument = true
+        domain btftb.fity iLinkFiscalIdentificationType
+        select *
+        from btftb001
+        where fovn = :btnfe100.fovn
+        selectdo
+                if btftb001.ftyp = btftb.fity.not.appl then
+                        iLinkFiscalIdentificationType = btftb.fity.not.appl
+                elif btftb001.ftyp = btftb.fity.company then
+                        iLinkFiscalIdentificationType = btftb.fity.company
+                elif btftb001.ftyp = btftb.fity.person then
+                        iLinkFiscalIdentificationType = btftb.fity.person
+                elif btftb001.ftyp = btftb.fity.foreign then
+                        iLinkFiscalIdentificationType = btftb.fity.foreign
+                else
+                        iLinkFiscalIdentificationType = btftb.fity.not.appl
+                endif
+        endselect
+        domain btfovn iLinkFiscalIdentificationCode
+        iLinkFiscalIdentificationCode = btnfe100.fovn
+        domain btfovn iLinkNewFiscalIdentificationCode
+        iLinkNewFiscalIdentificationCode = btnfe100.fovn
+        domain btcom.bpid iLinkBusinessPartner
+        iLinkBusinessPartner = p.bpid
+        domain btyesno iLinkElectronicFiscalReference
+        iLinkElectronicFiscalReference = btyesno.yes
+        domain btorno iLinkElectronicFiscalReferenceCode
+        iLinkElectronicFiscalReferenceCode = p.fire
+        domain btmcs.str50 iLinkNfeLocalizer
+        iLinkNfeLocalizer = btnfe100.cnfe
+        domain btdocn iLinkDocumentNumber
+        iLinkDocumentNumber = btnfe100.docn
+        domain btseri iLinkSerie
+        iLinkSerie = btnfe100.seri
+        domain btdate iLinkIssueDate
+        iLinkIssueDate = btnfe100.oudt
+        domain btdoty iLinkDocumentType
+        iLinkDocumentType = btdoty.nf
+        domain btratc iLinkCurrencyRate
+        iLinkCurrencyRate = 1 | TODO: Testar com notas fiscais dolarizadas e ordens de importação
+        domain btyesno iLinkRelativeReferences
+        iLinkRelativeReferences = btyesno.yes
+
+        domain btmcs.str215 oErrorMessage
+        domain btorno oFiscalReference
+
+        v.ret = BRA.BrazilianReceipt.MatchReceiptLinesToFiscalDocByWarehouseReceiptArray(
+                iLogisticCompany,
+                iLogin,
+                iMarkToLink,
+                iMarkReceiptArray,
+                iMarkReceiptLineArray,
+                iMarkReceiptArrayLength,
+                iLinkToFiscalDocument,
+                iLinkFiscalIdentificationType,
+                iLinkFiscalIdentificationCode,
+                iLinkNewFiscalIdentificationCode,
+                iLinkBusinessPartner,
+                iLinkElectronicFiscalReference,
+                iLinkElectronicFiscalReferenceCode,
+                iLinkNfeLocalizer,
+                iLinkDocumentNumber,
+                iLinkSerie,
+                iLinkIssueDate,
+                iLinkDocumentType,
+                iLinkCurrencyRate,
+                iLinkRelativeReferences,
+                oErrorMessage,
+                oFiscalReference,
+                oExceptionMessage,
+                oExceptionID)
+
+        return(v.ret)
+}
+
+|#NXXSOL000267.sn
+function extern long txnxx.dll0003.compose.fiscal.note.nfse(
+						domain 	btorno p.fire,
+                                                domain 	tccom.bpid p.bpid,
+					ref 	domain 	btmcs.s999m oExceptionMessage mb,
+					ref 	long 	oExceptionID)
+{
+        long v.ret
+        table tbtftb001, tbtnfe100, twhinh310, twhinh312
+
+        domain tcpksp v.psno
+        domain btncmp iLogisticCompany
+        domain btlogn iLogin
+        boolean iMarkToLink
+        domain btinh.shpm iMarkReceiptArray(100) fixed
+        domain btpono iMarkReceiptLineArray(100)
+        long iMarkReceiptArrayLength
+        boolean iLinkToFiscalDocument
+        domain btftb.fity iLinkFiscalIdentificationType
+        domain btfovn iLinkFiscalIdentificationCode
+        domain btfovn iLinkNewFiscalIdentificationCode
+        domain btcom.bpid iLinkBusinessPartner
+        domain btyesno iLinkElectronicFiscalReference
+        domain btorno iLinkElectronicFiscalReferenceCode
+        domain btmcs.str50 iLinkNfeLocalizer
+        domain btdocn iLinkDocumentNumber
+        domain btseri iLinkSerie
+        domain btdate iLinkIssueDate
+        domain btdoty iLinkDocumentType
+        domain btratc iLinkCurrencyRate
+        domain btyesno iLinkRelativeReferences
+        domain btmcs.str215 oErrorMessage
+        domain btorno oFiscalReference
+
+        select *
+        from btnfe100
+        where fire = :p.fire
+        selectdo
+        endselect
+
+        v.psno = str$(btnfe100.docn)
+        iLogisticCompany = get.logistic.compnr()
+        iLogin = logname$
+        iMarkToLink = true
+        iMarkReceiptArrayLength = 0
+        iLinkToFiscalDocument = true
+        iLinkFiscalIdentificationCode = btnfe100.fovn
+        iLinkNewFiscalIdentificationCode = btnfe100.fovn
+        iLinkBusinessPartner = p.bpid
+        iLinkElectronicFiscalReference = btyesno.no
+        |iLinkElectronicFiscalReferenceCode = p.fire
+        |iLinkNfeLocalizer = btnfe100.cnfe
+        iLinkDocumentNumber = btnfe100.docn
+        iLinkSerie = btnfe100.seri
+        iLinkIssueDate = btnfe100.oudt
+        iLinkDocumentType = btdoty.nfs
+        iLinkCurrencyRate = 1 | TODO: Testar com notas fiscais dolarizadas e ordens de importação
+        iLinkRelativeReferences = btyesno.no
+
+        select *
+        from whinh310
+        where sfbp = :p.bpid
+          and dino = :v.psno
+        selectdo
+                select *
+                from whinh312
+                where rcno = :whinh310.rcno
+                selectdo
+                        iMarkReceiptArrayLength = iMarkReceiptArrayLength + 1
+                        iMarkReceiptArray(1,iMarkReceiptArrayLength) = whinh312.rcno
+                        iMarkReceiptLineArray(iMarkReceiptArrayLength) = whinh312.rcln
+                endselect
+        endselect
+
+        select *
+        from btftb001
+        where fovn = :btnfe100.fovn
+        selectdo
+                if btftb001.ftyp = btftb.fity.not.appl then
+                        iLinkFiscalIdentificationType = btftb.fity.not.appl
+                elif btftb001.ftyp = btftb.fity.company then
+                        iLinkFiscalIdentificationType = btftb.fity.company
+                elif btftb001.ftyp = btftb.fity.person then
+                        iLinkFiscalIdentificationType = btftb.fity.person
+                elif btftb001.ftyp = btftb.fity.foreign then
+                        iLinkFiscalIdentificationType = btftb.fity.foreign
+                else
+                        iLinkFiscalIdentificationType = btftb.fity.not.appl
+                endif
+        endselect
+
+
+        v.ret = BRA.BrazilianReceipt.MatchReceiptLinesToFiscalDocByWarehouseReceiptArray(
+                iLogisticCompany,
+                iLogin,
+                iMarkToLink,
+                iMarkReceiptArray,
+                iMarkReceiptLineArray,
+                iMarkReceiptArrayLength,
+                iLinkToFiscalDocument,
+                iLinkFiscalIdentificationType,
+                iLinkFiscalIdentificationCode,
+                iLinkNewFiscalIdentificationCode,
+                iLinkBusinessPartner,
+                iLinkElectronicFiscalReference,
+                iLinkElectronicFiscalReferenceCode,
+                iLinkNfeLocalizer,
+                iLinkDocumentNumber,
+                iLinkSerie,
+                iLinkIssueDate,
+                iLinkDocumentType,
+                iLinkCurrencyRate,
+                iLinkRelativeReferences,
+                oErrorMessage,
+                oFiscalReference,
+                oExceptionMessage,
+                oExceptionID)
+
+	if isspace(oExceptionMessage) then
+		oExceptionMessage = oErrorMessage
+	endif
+
+	if v.ret = 0 and not isspace(oFiscalReference) then
+		db.retry.point()
+
+		select  btrec200.*
+		from	btrec200 for update
+		where	btrec200._index1 = { :oFiscalReference }
+		selectdo
+			v.ret = dal.change.object("btrec200")
+			dal.set.field("btrec200.nfel", btyesno.yes)
+			dal.set.field("btrec200.prei", p.fire)
+			v.ret = dal.save.object("btrec200")
+		endselect
+
+		if v.ret <> 0 then
+			abort.transaction()
+			dal.get.error.message(oExceptionMessage)
+		else
+			commit.transaction()
+		endif
+	endif
+
+        return(v.ret)
+}
+|#NXXSOL000267.en
+
+function long verify.cnpj(	domain btorno p.fire,
+				domain tcorno p.orno)
+{
+FunctionUsage
+Expl:   The purpose of this function is to verify whether the CNPJ
+        stored in the NF-e (invoice) is the same as the CNPJ related
+        to the purchase order business partner.
+
+        The function retrieves:
+         - The CNPJ from the NF-e record (btnfe105) based on the fire key
+         - The CNPJ from the purchase order business partner
+           (tdpur400 → btcom130)
+
+        Both CNPJ values are normalized by removing special characters
+        ('.', '-', '/') and converting to lowercase before comparison.
+
+Pre:    The following data must exist:
+         - NF-e record in btnfe105 for the given p.fire
+         - Purchase order in tdpur400 for the given p.orno
+         - Business partner data in btcom130
+
+Post:   No database updates are performed.
+
+Input:  p.fire  - Fire domain identifying the NF-e
+        p.orno  - Purchase order number
+
+Output: N.A.
+
+Return:  1  - CNPJ from NF-e is equal to the CNPJ from the purchase order
+         0  - CNPJ values are different
+        -1  - One or both CNPJ values are empty or blank
+
+EndFunctionUsage
+	domain btfovn l.cnpj.nota
+	domain btfovn l.cnpj.ordem
+
+	tt.init.vars(	l.cnpj.nota,
+			l.cnpj.ordem)
+
+	select	btnfe100.fovn
+	from	btnfe100
+	where	btnfe100._index1 = {	:p.fire}
+	selectdo
+		l.cnpj.nota = trim$(tolower$(str.replace$(str.replace$(str.replace$(btnfe100.fovn,"/",""),"-",""),".","")))
+	endselect
+
+	select	tdpur400.sfad
+	from	tdpur400
+	where	tdpur400._index1 = {:p.orno}
+	selectdo
+		select	btcom130.fovn
+		from	btcom130
+		where	btcom130._index1 = {:tdpur400.sfad}
+		selectdo
+		l.cnpj.ordem = trim$(tolower$(str.replace$(str.replace$(str.replace$(btcom130.fovn,"/",""),"-",""),".","")))
+		endselect
+	endselect
+
+	if not (isspace(l.cnpj.nota) and isspace(l.cnpj.ordem)) then
+		if l.cnpj.nota = l.cnpj.ordem then
+			return(1)
+		else
+			return(0)
+		endif
+	endif
+
+	return(-1)
+
+}
+
+function extern long txnxx.dll0003.return.link.xml(	domain	btorno p.fire,
+							ref domain txnom.str500 o.link.xml)
+{
+	domain	btcom.url l.url.token
+	string 	l.url.download(1000)
+	string	l.client.id(100)
+	string	l.client.secret(100)
+	long	l.response
+	long	l.arquivoXml
+	long    l.headerlist
+	long    l.statuscode
+	string  l.errormsg(300)
+	string	l.token(300)
+	long	l.oauth1params
+	string	l.json.body(1024*8)
+	long	l.jsonvalue
+	long	l.xmlvalue
+	long	bodystream
+	long	numbytes
+	string  jsontext(1024 * 8)
+	long 	l.retorno
+	long	l.jsonstream
+	string	l.linkDownloadXML(1000)
+	string	l.caminho.arquivos.entrada(300)
+	string	l.caminho.target(300)
+	string	l.nome.arquivo(100)
+	long count
+	long items
+	long i
+
+	tt.init.vars(	l.caminho.arquivos.entrada,
+			l.arquivoXml,
+			l.caminho.target,
+			l.nome.arquivo,
+			l.url.token,
+			l.url.download,
+			l.client.id,
+			l.client.secret,
+			l.response,
+			l.headerlist,
+			l.errormsg,
+			l.statuscode,
+			l.token,
+			l.oauth1params,
+			l.json.body,
+			l.jsonstream,
+			l.retorno,
+			count,
+			items,
+			i,
+			jsontext,
+			numbytes,
+			bodystream,
+			l.jsonvalue,
+			l.xmlvalue)
+
+	select	txnom001.url,
+		txnom001.urlt,
+		txnom001.clid,
+		txnom001.clis
+	from	txnom001
+	where	txnom001._index1 = {"API INOVARE"}
+	selectdo
+		l.url.token = trim$(txnom001.urlt)
+		l.url.download = trim$(txnom001.url)
+		l.client.id = trim$(txnom001.clid)
+		l.client.secret = trim$(txnom001.clis)
+	endselect
+
+	select	actu,
+		clid,
+		clsc,
+		murl,
+		drfl
+	from	btnfe000
+	where	indt = 0
+	and	exts = btnfe.exts.synchro
+	selectdo
+		l.caminho.arquivos.entrada = trim$(btnfe000.drfl)
+	endselect
+
+	select	btnfe100.cnfe
+	from	btnfe100
+	where	btnfe100.fire = :p.fire
+	selectdo
+		l.url.download = l.url.download&trim$(btnfe100.cnfe)
+	endselect
+
+	l.jsonstream = Json.newObject()
+
+	Json.setString(	l.jsonstream,
+			"client_id",
+			l.client.id)
+
+	Json.setString(	l.jsonstream,
+			"client_secret",
+			l.client.secret)
+
+	l.retorno = Json.writeString(l.jsonstream,jsontext,JSON_WRITE_UTF8)
+
+	l.response = http.send("POST",		l.url.token,
+						HTTP_CONTENTLENGTH,10240,
+						HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+						HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON,
+						HTTP_REQUESTBODYSTRING, jsontext)
+
+	|* Get the HTTP Body of the response, in this case a JSON value
+        bodystream = http.response.bodystream(l.response)
+        |* Read the JSON from the stream and process it
+        l.jsonvalue = Json.read(bodystream, l.errormsg)
+        |* Just get the JSON text (in this example)
+        numbytes = Json.writeString(l.jsonvalue, l.json.body, JSON_WRITE_PRETTY)
+
+	l.statuscode = http.response.statuscode(l.response)
+	l.errormsg = http.response.error_message(l.response)
+
+	if l.statuscode <> 200 then
+		message("Não foi possível obter um token")
+		return (-1)
+	endif
+
+	l.token = Json.getString (l.jsonvalue, "token")
+
+        l.response = 0
+
+	l.response = http.get(l.url.download,
+		HTTP_CONTENTLENGTH,10240,
+		HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+		HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON,
+		HTTP_HEADER,"Authorization","Bearer "&l.token
+	)
+	l.json.body = ""
+	l.jsonvalue = 0
+	bodystream = 0
+
+	l.statuscode = http.response.statuscode(l.response)
+        bodystream = http.response.bodystream(l.response)
+        l.jsonvalue = Json.read(bodystream, l.errormsg)
+
+	|* Get the HTTP Body of the response, in this case a JSON value
+	if l.statuscode <> 200 then
+	|	message("Não foi possível encontrar o link para download")
+
+		Json.writeString(l.jsonvalue, l.json.body, JSON_WRITE_COMPACT)
+	|	message(l.json.body)
+
+		return (-1)
+	endif
+
+        |* Read the JSON from the stream and process it
+        items = json.get(l.jsonvalue, "items")
+        count = json.count(items)
+
+        l.linkDownloadXML = json.getString(json.at(items,1),"url_doc")
+        o.link.xml = l.linkDownloadXML
+
+        l.response = http.get(l.linkDownloadXML,
+		HTTP_CONTENTLENGTH,10240,
+		HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+		HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON)
+
+	l.statuscode = 0
+
+	l.statuscode = http.response.statuscode(l.response)
+
+	if	l.statuscode = 200 then
+		return(0)
+	else
+		return(-1)
+	endif
+
+
+}
+
+function extern domain tcyesno txnxx.dll0003.is.received(domain btorno p.fire)
+{
+FunctionUsage
+Expl:   Determines whether a record associated with the provided key (p.fire)
+has been received, based on the existence of corresponding entries across two tables.
+Pre:    - The input parameter p.fire must be provided.
+- Table btnfe100 must contain records accessible via index _index1.
+- Referential consistency between btnfe100.cnfe and btrec200.cnfe is required
+for meaningful results.
+Post:   No database updates are performed. The function only reads data and
+returns a status.
+Input:  p.fire – Domain btorno. Represents the key used to locate records in
+btnfe100 via index _index1.
+Output: N.A.
+Return: - tcyesno.yes: Returned when at least one record exists in btnfe100
+for the given p.fire and a corresponding record exists in btrec200 with the same
+cnfe.
+- tcyesno.no: Returned when no such matching record combination is found.
+EndFunctionUsage
+
+	select	btnfe100.cnfe
+	from	btnfe100
+	where	btnfe100._index1 = {:p.fire}
+	selectdo
+		select 	btrec200.stat
+		from	btrec200
+		where	btrec200.cnfe = {:btnfe100.cnfe}
+		and	btrec200.stat not in (	btrec.stat.reversed,
+						btrec.stat.not.approved)
+		selectdo
+			return(tcyesno.yes)
+		endselect
+	endselect
+	return(tcyesno.no)
+}
+
+function extern long txnxx.dll0003.exec.download.pdf(	domain btnfe.akey p.nfe,
+							ref domain tcmcs.str999m o.error.message)
+{
+FunctionUsage
+Expl:   Retrieve a PDF link (DANFE) for a given NFE key by consuming external
+web services, handling authentication via token, and opening the resulting
+PDF URL.
+Pre:
+- Table txnom001 must contain a valid record with index "INOVARE PDF".
+- Fields urlt, urlb, clid, clis, and url must be correctly configured.
+- Input parameter p.nfe must contain a valid NFE access key.
+- External services (token endpoint and PDF/DANFE endpoints) must be available.
+Post:
+- A PDF URL is opened externally when successfully retrieved.
+- Error message is populated when failures occur.
+Input:
+p.nfe               : NFE access key used to generate the download URL.
+o.error.message     : Reference parameter to return error messages.
+Output: N.A.
+Return:
+0   : Successful execution (PDF link retrieved and opened in most success cases).
+-1  : Failure in token retrieval or inability to obtain PDF link.
+Note: There is an observed behavior where the function may return -1 even when
+a valid PDF link is found and opened (in the primary success branch), indicating
+a potential inconsistency in return handling.
+EndFunctionUsage
+
+	domain  btcom.url l.url.token
+	string  l.url.download(1000)
+	string  l.url.adicional(1000)
+	string  l.link.pdf(1000)
+	string  l.url.download.original(1000)
+	string  l.client.id(100)
+	string  l.client.secret(100)
+	long    l.response
+	long    l.statuscode
+	string  l.errormsg(300)
+	domain	txnom.str500 l.token
+	string  l.json.body(1024*8)
+	long    l.jsonvalue
+	long    bodystream
+	long    numbytes
+	string  jsontext(1024 * 8)
+	long    l.retorno
+	long    l.jsonstream
+	long    ret
+	domain	tcdate	l.ultimo.acesso
+	string	l.caminho.salvar.pdf.nfe(200)
+	string	l.caminho.arquivo.pdf.nfe(400)
+
+	l.caminho.salvar.pdf.nfe = "${BSE}/appdata/recebimento/pdfNotasFiscais"
+	l.caminho.arquivo.pdf.nfe = l.caminho.salvar.pdf.nfe&"/NFE"&trim$(p.nfe)&".pdf"
+	if path.exists(l.caminho.arquivo.pdf.nfe) then
+		ret = client.show.file(l.caminho.arquivo.pdf.nfe,false,p.nfe)
+		if ret = 0 then
+			return(0)
+		endif
+	endif
+
+	tt.init.vars(    l.url.token,
+	            l.url.download,
+	            l.client.id,
+	            l.client.secret,
+	            l.response,
+	            l.errormsg,
+	            l.statuscode,
+	            l.json.body,
+	            l.jsonstream,
+	            l.retorno,
+	            jsontext,
+	            numbytes,
+	            bodystream,
+	            l.jsonvalue,
+	            l.url.download.original,
+	            l.url.adicional,
+	            ret,
+	            l.link.pdf,
+	            l.token)
+
+
+	select	txnom001.urlb,
+		txnom001.urlt,
+		txnom001.clid,
+		txnom001.clis,
+		txnom001.url,
+		txnom001.token
+	from	txnom001
+	where	txnom001._index1 = {"API INOVARE"}
+	selectdo
+		l.url.token = trim$(txnom001.urlt)
+		l.client.id = trim$(txnom001.clid)
+		l.client.secret = trim$(txnom001.clis)
+		l.token = trim$(txnom001.token)
+	endselect
+
+	select	txnom002.url
+	from	txnom002
+	where	txnom002._index1 = {"API INOVARE", 1}
+	selectdo
+		l.url.download.original = trim$(txnom002.url)
+	endselect
+
+	select	txnom002.url
+	from	txnom002
+	where	txnom002._index1 = {"API INOVARE", 2}
+	selectdo
+		l.url.adicional = trim$(txnom002.url)
+	endselect
+
+	l.url.download = str.replace$(	l.url.download.original,
+					"{chaveAcesso}",
+					trim$(p.nfe))
+
+	l.url.adicional = str.replace$(	l.url.adicional,
+					"{chaveAcesso}",
+					trim$(p.nfe))
+
+		l.response = http.get(l.url.download,
+			HTTP_CONTENTLENGTH,10240,
+			HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+			HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON,
+			HTTP_HEADER,"Authorization","Bearer "&l.token
+		)
+		|Testa com o ultimo token
+
+		l.statuscode = http.response.statuscode(l.response)
+
+		if l.statuscode = 401 then
+		|Caso seja unauthorized entra no if
+|			l.jsonstream = Json.newObject()	|#nxxsol000101.so
+|
+|			Json.setString(	l.jsonstream,
+|					"client_id",
+|					l.client.id)
+|
+|			Json.setString(	l.jsonstream,
+|					"client_secret",
+|					l.client.secret)
+|
+|			l.retorno = Json.writeString(l.jsonstream,jsontext,JSON_WRITE_UTF8)
+|
+|			l.response = http.send("POST",		l.url.token,
+|								HTTP_CONTENTLENGTH,10240,
+|								HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+|								HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON,
+|								HTTP_REQUESTBODYSTRING, jsontext)
+|
+|			|* Get the HTTP Body of the response, in this case a JSON value
+|		        bodystream = http.response.bodystream(l.response)
+|		        |* Read the JSON from the stream and process it
+|		        l.jsonvalue = Json.read(bodystream, l.errormsg)
+|		        |* Just get the JSON text (in this example)
+|		        numbytes = Json.writeString(l.jsonvalue, l.json.body, JSON_WRITE_PRETTY)
+|
+|			l.statuscode = http.response.statuscode(l.response)
+|			l.errormsg = http.response.error_message(l.response)
+|
+|			if l.statuscode <> 200 then
+|				ret = -1
+|				o.error.message = "Não foi possível baixar o PDF da DANFE agora. Por favor, tente novamente em alguns instantes."
+|				return(ret)
+|			endif
+|
+|			l.token = Json.getString (l.jsonvalue, "token")
+|
+|		        l.response = 0			|#nxxsol000101.eo
+
+
+			l.retorno = txnxx.dll0003.generate.token(	"API INOVARE",
+									l.token,
+									l.errormsg)
+
+			l.response = http.get(l.url.download,
+						HTTP_CONTENTLENGTH,10240,
+						HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+						HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON,
+						HTTP_HEADER,"Authorization","Bearer "&l.token)
+
+		endif
+		l.json.body = ""
+		l.jsonvalue = 0
+		bodystream = 0
+
+		l.statuscode = http.response.statuscode(l.response)
+	        bodystream = http.response.bodystream(l.response)
+	        l.jsonvalue = Json.read(bodystream, l.errormsg)
+
+		|* Get the HTTP Body of the response, in this case a JSON value
+		if l.statuscode = 200 then
+			if	json.has(l.jsonvalue,"url_pdf") and
+        		not Json.isNull(json.get(l.jsonvalue,"url_pdf")) then
+				l.link.pdf = json.getString(l.jsonvalue,"url_pdf")
+			endif
+
+			if l.link.pdf = "" then
+				|Tenta gerar a DANFE
+|				l.response = 0		|#nxxsol000100.so
+|				l.response = http.get(l.url.adicional,
+|				HTTP_CONTENTLENGTH,10240,
+|				HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+|				HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON,
+|				HTTP_HEADER,"Authorization","Bearer "&l.token
+|				)
+|				l.statuscode = http.response.statuscode(l.response)
+|			        bodystream = http.response.bodystream(l.response)
+|			        l.jsonvalue = Json.read(bodystream, l.errormsg)
+|				if l.statuscode = 200 then
+|
+|		        		if	json.has(l.jsonvalue,"url_pdf") then
+|						l.link.pdf = json.getString(l.jsonvalue,"url_pdf")
+|					else
+|						o.error.message = "Não foi possível baixar o pdf da DANFE"
+|						return(-1)
+|					endif
+|
+|					if l.link.pdf = "" then
+|						o.error.message = "Não foi possível baixar o pdf da DANFE"
+|						return(-1)
+|					else
+|						open.url.local(l.link.pdf,OPEN_URL_EXTERNAL)
+|						return(0)
+|					endif
+|				endif			|#nxxsol000100.eo
+				ret = generate.pdf.DANFE(l.url.adicional,
+							l.token,
+							p.nfe,
+							o.error.message)
+				return(ret)
+			else
+				open.url.local(l.link.pdf,OPEN_URL_INTERNAL,"","",p.nfe)
+				return(0)
+			endif
+		else
+|			|Tenta gerar a DANFE		|#nxxsol000100.so
+|			l.response = 0
+|			l.response = http.get(l.url.adicional,
+|			HTTP_CONTENTLENGTH,10240,
+|			HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+|			HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON,
+|			HTTP_HEADER,"Authorization","Bearer "&l.token
+|			)
+|			l.statuscode = http.response.statuscode(l.response)
+|		        bodystream = http.response.bodystream(l.response)
+|		        l.jsonvalue = Json.read(bodystream, l.errormsg)
+|		        if l.statuscode = 200 then
+|		        	if	json.has(l.jsonvalue,"url_pdf") then
+|					l.link.pdf = json.getString(l.jsonvalue,"url_pdf")
+|				endif
+|			else
+|				o.error.message = "Não foi possível baixar o pdf da DANFE"
+|				return(-1)
+|			endif
+|
+|			if l.link.pdf = "" then
+|				o.error.message = "Não foi possível baixar o pdf da DANFE"
+|				return(-1)
+|			else
+|				open.url.local(l.link.pdf,OPEN_URL_EXTERNAL)
+|				return(0)
+|			endif				|#nxxsol000100.eo
+			ret = generate.pdf.DANFE(l.url.adicional,
+							l.token,
+							p.nfe,
+							o.error.message)
+			return(ret)
+		endif
+	return(0)
+}
+
+function long generate.pdf.DANFE(string  p.url.adicional(1000),
+				string  p.token(300),
+				domain btnfe.akey p.nfe,
+				ref domain tcmcs.str999m o.error.message)
+{
+FunctionUsage
+Expl:   Generate and open the DANFE (PDF representation) by consuming an external
+HTTP service.
+Pre:    - A valid service URL must be provided in p.url.adicional.
+- A valid authentication token must be provided in p.token.
+- The external service must be accessible and return a JSON response.
+- The JSON response is expected to include the field "url_pdf" when successful.
+Post:   - Opens the DANFE PDF URL in an external application if successful.
+- No database updates or persistent data changes occur.
+- In case of failure, an error message is returned via output parameter.
+Input:
+p.url.adicional : URL of the external service to request the DANFE.
+p.token         : Bearer token used for HTTP authorization.
+o.error.message : Reference parameter to return error messages.
+Output:
+o.error.message : Contains the error description when the function fails;
+otherwise unchanged.
+Return:
+0  : DANFE successfully retrieved and opened.
+-1  : Failure to retrieve or open the DANFE due to HTTP error or missing/invalid "url_pdf".
+EndFunctionUsage
+
+	long	l.response
+	string  l.json.body(1024*8)
+	long    l.jsonvalue
+	long    bodystream
+	long    l.statuscode
+	string  l.errormsg(300)
+	string  l.link.pdf(1000)
+
+	tt.init.vars(	l.response,
+			l.json.body,
+			l.jsonvalue,
+			l.statuscode,
+			l.errormsg,
+			l.link.pdf)
+
+	|Tenta gerar a DANFE
+	l.response = 0
+	l.response = http.get(p.url.adicional,
+	HTTP_CONTENTLENGTH,10240,
+	HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+	HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON,
+	HTTP_HEADER,"Authorization","Bearer "&p.token
+	)
+	l.statuscode = http.response.statuscode(l.response)
+        bodystream = http.response.bodystream(l.response)
+        l.jsonvalue = Json.read(bodystream, l.errormsg)
+        if l.statuscode = 200 then
+        	if	json.has(l.jsonvalue,"url_pdf") and
+        		not Json.isNull(json.get(l.jsonvalue,"url_pdf")) then
+			l.link.pdf = json.getString(l.jsonvalue,"url_pdf")
+		endif
+	elif l.statuscode = 429 then
+		o.error.message = "Não foi possível gerar o PDF da DANFE neste momento. Tente novamente em alguns segundos."
+		return(-1)
+	else
+		o.error.message = "O pdf da DANFE dessa nota não está disponível para download."
+		return(-1)
+	endif
+
+	if l.link.pdf = "" then
+		o.error.message = "O pdf da DANFE dessa nota não está disponível para download."
+		return(-1)
+	else
+		open.url.local(l.link.pdf,OPEN_URL_INTERNAL,"","",p.nfe)
+		txnxx.dll0003.save.pdf(l.link.pdf, p.nfe)
+		return(0)
+	endif
+}
+
+function extern long txnxx.dll0003.generate.token(	domain txnom.str12 p.id.api,
+							ref domain txnom.str500	o.token,
+							ref domain tcmcs.str999m o.error.message)
+{
+FunctionUsage
+Expl:   Generates an authentication token by calling an external HTTP endpoint
+using client credentials stored in the database.
+Pre:    - A valid record must exist in table txnom001 for the provided API
+identifier (p.id.api)
+- Fields urlt, clid, and clis must be properly populated
+- The external HTTP service must be reachable and return a valid JSON response
+- JSON response must contain the "token" field
+Post:   - On success:
+- Output token is populated
+- Table txnom001 is updated with the new token and timestamp
+- Transaction is committed
+- On failure:
+- No database update occurs
+- Error message is returned
+- Transaction is not committed (or aborted if applicable)
+Input:
+p.id.api        : Identifier used to retrieve API configuration from txnom001
+Output:
+txnom001.token  : Updated with the newly generated token
+txnom001.dtoken : Updated with the current UTC timestamp
+Return:
+0   : Token successfully generated and stored
+-1   : Failure
+EndFunctionUsage
+
+    domain btcom.url l.url.token
+    string  l.client.id(100)
+    string  l.client.secret(100)
+    long    l.response
+    long    l.statuscode
+    string  l.errormsg(300)
+    long    l.jsonvalue
+    long    bodystream
+    string  jsontext(1024 * 8)
+    long    l.jsonstream
+    long	l.retorno
+
+    tt.init.vars(
+	    	l.url.token,
+	        l.client.id,
+	        l.client.secret,
+	        l.response,
+	        l.statuscode,
+	        l.errormsg,
+	        l.jsonvalue,
+	        l.jsonstream,
+	        jsontext,
+	        bodystream,
+	        l.retorno)
+
+
+	select	txnom001.url,
+		txnom001.urlt,
+		txnom001.clid,
+		txnom001.clis
+	from	txnom001
+	where	txnom001._index1 = {:p.id.api}
+	selectdo
+		l.url.token = trim$(txnom001.urlt)
+		l.client.id = trim$(txnom001.clid)
+		l.client.secret = trim$(txnom001.clis)
+	endselect
+
+	l.jsonstream = Json.newObject()
+
+	Json.setString(	l.jsonstream,
+			"client_id",
+			l.client.id)
+
+	Json.setString(	l.jsonstream,
+			"client_secret",
+			l.client.secret)
+
+	l.retorno = Json.writeString(l.jsonstream,jsontext,JSON_WRITE_UTF8)
+
+	l.response = http.send("POST",		l.url.token,
+						HTTP_CONTENTLENGTH,10240,
+						HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+						HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON,
+						HTTP_REQUESTBODYSTRING, jsontext)
+
+	|* Get the HTTP Body of the response, in this case a JSON value
+        bodystream = http.response.bodystream(l.response)
+        |* Read the JSON from the stream and process it
+        l.jsonvalue = Json.read(bodystream, l.errormsg)
+
+	l.statuscode = http.response.statuscode(l.response)
+
+	if l.statuscode <> 200 then
+		o.error.message = "Não foi possível obter um token"
+		return (-1)
+	endif
+
+	if Json.has(l.jsonvalue, "token")
+		and not Json.isNull(Json.get( l.jsonvalue, "token")) then
+		o.token = Json.getString (l.jsonvalue, "token")
+	else
+		o.error.message = "Não foi possível obter um token"
+		return (-1)
+	endif
+
+	l.retorno = 0
+
+	select	txnom001.*
+	from	txnom001 for update
+	where	txnom001._index1 = {:p.id.api}
+	selectdo
+		dal.change.object("txnom001")
+		dal.set.field("txnom001.token", o.token)
+		dal.set.field("txnom001.dtoken", utc.num())
+		l.retorno = dal.save.object("txnom001")
+	endselect
+	if l.retorno <> 0 then
+		abort.transaction()
+	else
+		commit.transaction()
+	endif
+
+       	return(0)
+}
+
+function extern string txnxx.dll0003.create.path.zip(string p.rota.notas.fiscais(500))
+{
+	string	l.caminho.arquivo.zip(500)
+	string	l.nome.arquivo.zip(500)
+
+	l.nome.arquivo.zip = ""
+	l.caminho.arquivo.zip = ""
+
+	l.nome.arquivo.zip = "XMLNotasFiscais_"&logname$&str$(utc.num())&".zip"
+
+	l.caminho.arquivo.zip = path.combine(	p.rota.notas.fiscais,
+						l.nome.arquivo.zip)
+	while path.exists(l.caminho.arquivo.zip)
+		l.nome.arquivo.zip = logname$&str$(utc.num())&".zip"
+
+		l.caminho.arquivo.zip = path.combine(	p.rota.notas.fiscais,
+							l.nome.arquivo.zip)
+	endwhile
+
+	return(l.caminho.arquivo.zip)
+}
+
+function extern long txnxx.dll0003.save.pdf(	string  p.link.pdf(1000),
+						domain	btnfe.akey p.cnfe)
+{
+	long	l.ret
+	string	l.caminho.pdf.nfe(200)
+	string	l.caminho.arquivo.pdf.nfe(200)
+	long	l.response, l.arquivo.pdf
+	long	l.bodystream, jsonvalue
+	string  l.errormsg(300)
+	string	l.comando.shell(2000)
+	long	l.xmlvalue, l.arquivoPDF
+
+	tt.init.vars(	l.caminho.pdf.nfe,
+			l.caminho.arquivo.pdf.nfe,
+			l.arquivo.pdf,
+			l.ret,
+			l.response,
+			jsonvalue,
+			l.bodystream,
+			l.errormsg,
+			l.comando.shell)
+
+	l.caminho.pdf.nfe = "${BSE}/appdata/recebimento/pdfNotasFiscais"
+
+	if not path.exists(l.caminho.pdf.nfe) then
+		mkdir(l.caminho.pdf.nfe)
+	endif
+
+	l.caminho.arquivo.pdf.nfe = l.caminho.pdf.nfe&"/NFE"&trim$(p.cnfe)&".pdf"
+	l.arquivoPDF = seq.open(l.caminho.arquivo.pdf.nfe, "w")
+
+	l.response = http.get(p.link.pdf,HTTP_RESPONSEBODYSTREAM,l.arquivoPDF)
+
+	seq.close(l.arquivoPDF)
+
+
+	return(0)
+}
+
+function extern boolean txnxx.dll0003.verifica.email.pn(	domain btorno p.fire,
+					ref domain 	tcmcs.str999m p.error.message)
+{
+	domain tccom.bpid l.bpid
+	domain	tcmail	l.email
+	domain	btfovn	l.fovn
+
+
+	tt.init.vars(	l.bpid,
+			l.email,
+			l.fovn)
+
+	select	btnfe100.fovn:l.fovn
+	from	btnfe100
+	where	btnfe100._index1 = {:p.fire}
+	selectdo
+		select	tdpur400.sfbp:l.bpid
+		from	btnfe101
+		inner join tdpur400
+		on 	tdpur400._index1 = {btnfe101.conb}
+		where	btnfe101._index1 = {:p.fire}
+		as set with 1 rows
+		selectdo
+			select	tccom140.info
+			from	tccom145
+			inner join
+				tccom140
+			on	tccom140._index1 = {tccom145.ccnt}
+			where	tccom145._index1 = {:l.bpid}
+			and	tccom140.info <> ""
+			selectdo
+				return(true)
+			endselect
+		selectempty
+			select *
+			from btcom130
+			where btcom130.fovn = :btnfe100.fovn
+			selectdo
+				select bpid :l.bpid
+				from btcom133
+				where cadr = :btcom130.cadr
+				and btcom133.amsk(7) = btyesno.yes
+				selectdo
+					select	tccom140.info
+					from	tccom145
+					inner join
+						tccom140
+					on	tccom140._index1 = {tccom145.ccnt}
+					where	tccom145._index1 = {:l.bpid}
+					and	tccom140.info <> ""
+					selectdo
+						return(true)
+					endselect
+				endselect
+			endselect
+		endselect
+	endselect
+		p.error.message = sprintf$(form.text$("txnxa.022"),trim$(l.fovn))
+		return(false)
+}
+
+function extern long txnxx.dll0003.recipient.statement(	domain btnfe.akey i.cnfe,
+						long 	i.tp_evento,
+						domain tcmcs.str999m i.justification,
+						domain	btfovn	i.cnpj,
+						ref domain tcmcs.str999m o.error.message
+					)
+{
+FunctionUsage
+Expl: Sends a recipient manifestation/event request to the external API identified as "API INOVARE".
+    The function initializes local variables and retrieves API configuration data from table txnom001 and the endpoint URL from table txnom002.
+
+    From txnom001, it reads:
+    - urlb
+    - urlt
+    - clid
+    - clis
+    - url
+    - token
+
+    From txnom002, it reads:
+    - url
+
+    A JSON payload is created containing:
+    - chave_acesso
+    - tp_evento
+    - justificativa
+    - cnpj
+
+    The JSON payload is sent through an HTTP POST request to the configured API
+    endpoint using a Bearer token stored in the configuration table.
+
+    After execution, the function reads the HTTP response body and status code.
+
+    Business rules:
+    - If the HTTP status code is 401 (Unauthorized), the function attempts to
+    generate a new token through txnxx.dll0003.generate.token().
+    - If token generation succeeds, the request is sent again using the new token.
+    - If the second request returns status code 202, the function is considered
+    successful.
+    - If token generation fails, an error message is returned.
+    - If the HTTP status code is 400 (Bad Request), the function retrieves the
+    "message" attribute from the JSON response and returns it to the caller.
+    - Any status code other than 400 or 401 is treated as a successful execution.
+
+Pre: - Configuration record "API INOVARE" must exist in txnom001. - Endpoint
+configuration for sequence 3 must exist in txnom002. - A valid access token must
+ be available or be renewable through txnxx.dll0003.generate.token(). - Input
+  parameters must contain valid event and document information. - HTTP
+  communication with the external API must be available.
+Post: - A recipient manifestation/event request is submitted to the external API.
+ - No database records are inserted, updated, or deleted by this function.
+ - Output error message may be populated when an error occurs.
+Input: - i.cnfe: Access key of the fiscal document to be processed.
+- i.tp_evento: Event type to be sent to the external API.
+- i.justification: Justification text associated with the event.
+ - i.cnpj: CNPJ to be sent in the request.
+ - o.error.message: Reference parameter used to return error details.
+Output: - o.error.message: * "Erro ao gerar o evento." * "Erro ao gerar o token."
+ * Value of JSON attribute "message" returned by the API when status code 400
+ is received. N.A. for successful execution.
+Return: - 0 : Event request processed successfully.
+-1 : HTTP status code 400 returned by the API. Error message is returned in
+o.error.message.
+-2 : Token generation failed. Error message is returned in o.error.message.
+EndFunctionUsage
+
+	    domain btcom.url l.url.token
+	    string  l.client.id(100)
+	    string  l.client.secret(100)
+	    long    l.response
+	    long    l.statuscode
+	    string  l.errormsg(300)
+	    long    l.jsonvalue
+	    long    bodystream
+	    string  jsontext(1024 * 8)
+	    long    l.jsonstream
+	    long	l.retorno
+	    string	l.token(300)
+	    string  	l.url.adicional(1000)
+
+    tt.init.vars(
+	    	l.url.token,
+	        l.client.id,
+	        l.client.secret,
+	        l.response,
+	        l.statuscode,
+	        l.errormsg,
+	        l.jsonvalue,
+	        l.jsonstream,
+	        jsontext,
+	        bodystream,
+	        l.retorno,
+	        l.token,
+	        l.url.adicional
+	        )
+
+	select	txnom001.urlb,
+		txnom001.urlt,
+		txnom001.clid,
+		txnom001.clis,
+		txnom001.url,
+		txnom001.token
+	from	txnom001
+	where	txnom001._index1 = {"API INOVARE"}
+	selectdo
+		l.token = trim$(txnom001.token)
+	endselect
+
+	select	txnom002.url
+	from	txnom002
+	where	txnom002._index1 = {"API INOVARE", 4}
+	selectdo
+		l.url.adicional = trim$(txnom002.url)
+	endselect
+
+	l.jsonstream = Json.newObject()
+
+	Json.setString(	l.jsonstream,
+			"chave_acesso",
+			i.cnfe)
+
+	Json.setLong(	l.jsonstream,
+			"tp_evento",
+			i.tp_evento)
+
+	Json.setString(	l.jsonstream,
+			"justificativa",
+			i.justification)
+
+	Json.setString(	l.jsonstream,
+			"cnpj",
+			i.cnpj)
+
+	l.retorno = Json.writeString(l.jsonstream,jsontext,JSON_WRITE_UTF8)
+
+	l.response = http.send("POST",		l.url.adicional,
+						HTTP_CONTENTLENGTH,10240,
+						HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+						HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON,
+						HTTP_REQUESTBODYSTRING, jsontext,
+						HTTP_HEADER,"Authorization","Bearer "&l.token)
+
+	|* Get the HTTP Body of the response, in this case a JSON value
+        bodystream = http.response.bodystream(l.response)
+        |* Read the JSON from the stream and process it
+        l.jsonvalue = Json.read(bodystream, l.errormsg)
+
+	l.statuscode = http.response.statuscode(l.response)
+	l.errormsg = http.response.error_message(l.response)
+
+	if l.statuscode = 401 then
+		l.retorno = txnxx.dll0003.generate.token(	"API INOVARE",
+								l.token,
+								l.errormsg)
+		if l.retorno = 0 then
+			l.response = http.send("POST",		l.url.adicional,
+						HTTP_CONTENTLENGTH,10240,
+						HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+						HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON,
+						HTTP_REQUESTBODYSTRING, jsontext,
+						HTTP_HEADER,"Authorization","Bearer "&l.token)
+
+			|* Get the HTTP Body of the response, in this case a JSON value
+		        bodystream = http.response.bodystream(l.response)
+		        |* Read the JSON from the stream and process it
+		        l.jsonvalue = Json.read(bodystream, l.errormsg)
+
+			l.statuscode = http.response.statuscode(l.response)
+			l.errormsg = http.response.error_message(l.response)
+
+			if l.statuscode = 202 then
+				return(0)
+			else
+				o.error.message = Json.getString(l.jsonvalue,"message")
+				return(-1)
+			endif
+		else
+			o.error.message = "Erro ao gerar o token."
+			return(-2)
+		endif
+	elif l.statuscode = 400 then
+		o.error.message = Json.getString(l.jsonvalue,"message")
+		return(-1)
+	else
+		return(0)
+	endif
+	return(0)
+}
+
+function extern long txnxx.dll0003.verify.canceled(	domain btnfe.akey i.cnfe,
+							ref boolean is.canceled,
+					ref domain tcmcs.str999m o.error.message
+					)
+{
+	    domain btcom.url l.url.token
+	    string  l.client.id(100)
+	    string  l.client.secret(100)
+	    long    l.response
+	    long    l.statuscode
+	    string  l.errormsg(300)
+	    long    l.jsonvalue
+	    long    bodystream
+	    string  jsontext(1024 * 8)
+	    long    l.jsonstream
+	    long	l.retorno
+	    string	l.token(300)
+	    string  	l.url.adicional(1000)
+	    long	l.num.itens.json
+	    long	l.ultimo.item.json
+	    long	l.cod_stat
+
+    tt.init.vars(
+	    	l.url.token,
+	        l.client.id,
+	        l.client.secret,
+	        l.response,
+	        l.statuscode,
+	        l.errormsg,
+	        l.jsonvalue,
+	        l.jsonstream,
+	        jsontext,
+	        bodystream,
+	        l.retorno,
+	        l.token,
+	        l.url.adicional,
+	        l.num.itens.json,
+	        l.ultimo.item.json,
+	        l.cod_stat
+	        )
+
+	select	txnom001.urlb,
+		txnom001.urlt,
+		txnom001.clid,
+		txnom001.clis,
+		txnom001.url,
+		txnom001.token
+	from	txnom001
+	where	txnom001._index1 = {"API INOVARE"}
+	selectdo
+		l.token = trim$(txnom001.token)
+	endselect
+
+	select	txnom002.url
+	from	txnom002
+	where	txnom002._index1 = {"API INOVARE", 4}
+	selectdo
+		l.url.adicional = trim$(txnom002.url)
+	endselect
+
+	|l.jsonstream = Json.newObject()
+
+|	Json.setString(	l.jsonstream,			|#nxxsol_000101.so
+|			"chave_acesso",
+|			i.cnfe)				|#nxxsol_000101.eo
+
+
+|	l.retorno = Json.writeString(l.jsonstream,jsontext,JSON_WRITE_UTF8)
+
+	l.response = http.send("GET",		l.url.adicional,
+						HTTP_CONTENTLENGTH,10240,
+						HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+						HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON,
+						|HTTP_REQUESTBODYSTRING, jsontext,
+						HTTP_QUERYPARAM, "chaveAcesso",i.cnfe,
+						HTTP_HEADER,"Authorization","Bearer "&l.token)
+
+	|* Get the HTTP Body of the response, in this case a JSON value
+        bodystream = http.response.bodystream(l.response)
+        |* Read the JSON from the stream and process it
+        l.jsonvalue = Json.read(bodystream, l.errormsg)
+
+	l.statuscode = http.response.statuscode(l.response)
+	l.errormsg = http.response.error_message(l.response)
+
+	if l.statuscode = 401 then
+		l.retorno = txnxx.dll0003.generate.token(	"API INOVARE",
+								l.token,
+								l.errormsg)
+		if l.retorno = 0 then
+			l.response = http.send("GET",		l.url.adicional,
+						HTTP_CONTENTLENGTH,10240,
+						HTTP_ACCEPT,HTTP_CTYPE_APPLICATION_JSON,
+						HTTP_CONTENTTYPE,HTTP_CTYPE_APPLICATION_JSON,
+						|HTTP_REQUESTBODYSTRING, jsontext,
+						HTTP_QUERYPARAM, "chaveAcesso",i.cnfe,
+						HTTP_HEADER,"Authorization","Bearer "&l.token)
+
+			|* Get the HTTP Body of the response, in this case a JSON value
+		        bodystream = http.response.bodystream(l.response)
+		        |* Read the JSON from the stream and process it
+		        l.jsonvalue = Json.read(bodystream, l.errormsg)
+
+			l.statuscode = http.response.statuscode(l.response)
+			l.errormsg = http.response.error_message(l.response)
+
+			if l.statuscode = 200 then
+				l.num.itens.json = Json.Count(l.jsonvalue)
+				if l.num.itens.json > 0 then
+					l.ultimo.item.json = Json.at(	l.jsonvalue,
+									l.num.itens.json)
+					l.cod_stat = Json.getLong(	l.ultimo.item.json,
+									"cod_stat")
+				endif
+				if l.cod_stat = 101 then
+					is.canceled = true
+				else
+					is.canceled = false
+				endif
+				return(0)
+			else
+				o.error.message = "Erro ao gerar o evento."
+			endif
+		else
+			o.error.message = "Erro ao gerar o token."
+			return(-2)
+		endif
+	elif l.statuscode = 400 then
+		o.error.message = Json.getString(l.jsonvalue,"message")
+		return(-1)
+	else
+		l.num.itens.json = Json.Count(l.jsonvalue)
+		if l.num.itens.json > 0 then
+			l.ultimo.item.json = Json.at(	l.jsonvalue,
+							l.num.itens.json)
+			l.cod_stat = Json.getLong(	l.ultimo.item.json,
+							"cod_stat")
+		endif
+		if l.cod_stat = 101 then
+			is.canceled = true
+		else
+			is.canceled = false
+		endif
+		return(0)
+	endif
+	return(0)
+}
+
+function extern long txnxx.dll0003.confirm.nfe(domain btnfe.akey i.cnfe,
+						long	i.tp_manifest,
+						ref domain tcmcs.str999m o.error.message
+						)
+{
+	long	l.ret
+	domain	btfovn	l.fovn
+
+	tt.init.vars(	l.ret,
+			l.fovn)
+
+	select	btnfe105.fovn
+	from	btnfe105
+	inner	join btnfe100
+	on	btnfe105._index1 = {btnfe100.fire,  btnfe.adtp.customer}
+	where	btnfe100._index4 = {:i.cnfe}
+	selectdo
+		l.fovn = trim$(str.replace$(str.replace$(str.replace$(btnfe105.fovn,"/",""),"\",""),"-",""))
+|		l.ret = txnxx.dll0003.recipient.statement(i.cnfe,i.tp_manifest,"",l.fovn,o.error.message)
+	selectempty
+		o.error.message = "Não foi possível confirmar a nota pois ela não se encontra na sessão de Xml de NFE"
+		return(-1)
+	endselect
+	return(l.ret)
+}
+
+function extern long txnxx.dll0003.submit.for.approval(		|#NXXSOL000267.sn
+						domain btorno p.fire,
+					ref	boolean	o.requires.approval,
+					ref 	domain tcmcs.str999m o.error.message
+						)
+{
+
+	domain	btmcs.str15	l.ordem
+	domain	tcrqno		l.requisicao
+	domain ttocm.wfst	l.cm.status
+
+	long ret
+
+	tt.init.vars(
+		l.ordem,
+		l.requisicao,
+		ret,
+		o.requires.approval,
+		o.error.message,
+		l.cm.status)
+
+	select 	*
+	from	txnxa004
+	where 	txnxa004._index1 = { :p.fire }
+	as set with 1 rows
+	selectdo
+		o.requires.approval = true
+		l.cm.status = dbcm.get.cm.status(
+	                                dbcm.get.rcd.toid$(ttxnxa004))
+
+		if txnxa004.stat = txnxa.stat.approved
+		 or txnxa004.stat = txnxa.stat.pending
+		 or l.cm.status = DBCM_STATUS_PENDING then
+			o.error.message = "O status atual não permite envio para aprovação"
+			return (DALHOOKERROR)
+		endif
+
+		|Modelo do documento fiscal
+		select	btnfe100.fdmo
+		from	btnfe100
+		where	btnfe100._index1 = { :p.fire }
+		selectdo
+		endselect
+
+		if btnfe100.fdmo = "57" then
+			|CT-e/NF-e, ordem e linha em todas as linhas
+			select	btnfe101.fire
+			from	btnfe101
+			where	btnfe101._index1 = { :p.fire }
+			and	(btnfe101.conb = "" or btnfe101.coln = 0)
+			as set with 1 rows
+			selectdo
+				o.error.message = "É necessário que todas as linhas do XML " &
+				"possuam uma ordem de compra para enviar para aprovação"
+				return (DALHOOKERROR)
+			endselect
+		else
+			|NFS-e: pelo menos uma linha de ordem vinculada em txnxa005
+			select	txnxa005.fire
+			from	txnxa005
+			where	txnxa005._index1 = { :p.fire }
+			as set with 1 rows
+			selectdo
+			selectempty
+				o.error.message = "É necessário que o XML " &
+				"possua ordens de compra relacionadas."
+				return (DALHOOKERROR)
+			endselect
+		endif
+
+		dbcm.select.object.type("BTNFE")
+		dbcm.select.object.action("APPROV")
+
+		db.retry.point()
+
+		txnxa004.fire = p.fire
+		dal.get.object("txnxa004", true)
+		dal.change.object("txnxa004")
+
+		dal.set.field("txnxa004.stat", txnxa.stat.pending)
+		dal.set.field("txnxa004.proc", tcyesno.no)
+
+		if dal.save.object("txnxa004") <> 0 then
+			abort.transaction()
+			return (DALHOOKERROR)
+		endif
+
+		dal.submit("txnxa004")
+
+		commit.transaction()
+	endselect
+
+	return(0)
+}
+
+function extern long txnxx.dll0003.recall.approval(
+						domain btorno p.fire,
+					ref 	domain tcmcs.str999m o.error.message
+						)
+{
+
+	long ret
+
+	tt.init.vars(
+		ret,
+		o.error.message)
+
+	select 	*
+	from	txnxa004 for update
+	where 	txnxa004._index1 = { :p.fire }
+	as set with 1 rows
+	selectdo
+		db.retry.point()
+
+		dbcm.select.object.type("BTNFE")
+		dbcm.select.object.action("APPROV")
+
+		if dal.recall("txnxa004") <> 0 then
+			abort.transaction()
+			dal.get.error.message(o.error.message)
+			return (DALHOOKERROR)
+		endif
+
+		commit.transaction()
+	endselect
+
+	return(0)
+}
+
+function extern boolean txnxx.dll0003.reference.is.nfse(
+						domain btorno p.fire)
+{
+	select 	btnfe100.fire
+	from	btnfe100
+	where	btnfe100._index1 = { :p.fire }
+	and	btnfe100.fdmo = "90"
+	selectdo
+		return (true)
+	endselect
+
+	return (false)
+}
+
+function extern void txnxx.dll0003.return.purchase.orders(
+					string p.info.compl(2000),
+				ref	string o.conb(,),
+				ref	long o.coln(),
+				ref	long o.count
+				)
+{
+	long	posInicial		|Posição do "**" de abertura
+	long	posFinal		|Posição do "**" de fechamento
+	long	tamanho			|Tamanho do conteúdo entre os marcadores
+	long	num.parts		|Quantidade de partes após o split por "/"
+	long	i			|Índice para checagem de duplicidade
+	boolean	duplicada		|Indica se o par já foi retornado
+	string	parts(1,1) based	|Resultado do split (alocado por str.split)
+	string	ordemCompraELinha(50)	|Conteúdo entre "**", ex.: "4500123/10"
+	domain	btmcs.str15	l.conb	|Ordem extraída do par atual
+	domain	btmcs.long6	l.coln	|Linha extraída do par atual
+
+
+
+	tt.init.vars(	posInicial,
+			posFinal,
+			tamanho,
+			num.parts,
+			i,
+			duplicada,
+			parts,
+			ordemCompraELinha,
+			l.conb,
+			l.coln,
+			o.count,
+			o.conb,
+			o.coln)
+
+	|Procura o primeiro marcador de abertura
+	posInicial = pos(p.info.compl, "**")
+
+	while posInicial <> 0
+
+		|Procura o marcador de fechamento, depois da abertura
+		posFinal = pos(p.info.compl, "**", posInicial + 2)
+
+		if posFinal = 0 then
+			|Marcador sem fechamento: não há mais pares a ler
+			posInicial = 0
+		else
+			|Texto entre os marcadores (exclui os dois "**")
+			tamanho = posFinal - posInicial - 2
+
+			if tamanho > 0 then
+				ordemCompraELinha = trim$(p.info.compl(posInicial + 2; tamanho))
+
+				if not isspace(ordemCompraELinha) then
+					|Separa "ORDEM/LINHA" em duas partes
+					num.parts = str.split(	ordemCompraELinha,
+								"/",
+								0,
+								parts)
+
+					if num.parts = 2 then
+						l.conb = trim$(parts(1,1))
+						l.coln = lval(parts(1,2))
+
+						if not isspace(l.conb) and l.coln > 0 then
+							|Evita retornar o mesmo par duas vezes
+							duplicada = false
+							for i = 1 to o.count
+								if o.conb(1,i) = l.conb and o.coln(i) = l.coln then
+									duplicada = true
+								endif
+							endfor
+
+							if not duplicada then
+								o.count = o.count + 1
+								o.conb(1,o.count) = l.conb
+								o.coln(o.count) = l.coln
+							endif
+						endif
+					endif
+				endif
+			endif
+
+			|Consome o par atual e procura a próxima abertura depois do
+			|fechamento (corrige o loop infinito da versão anterior)
+			posInicial = pos(p.info.compl, "**", posFinal + 2)
+		endif
+	endwhile
+}
+								|#NXXSOL000267.en

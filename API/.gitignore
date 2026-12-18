@@ -1,0 +1,22 @@
+# Segredos locais — nunca versionar
+.env
+*.env
+!.env.example
+*.ionapi
+
+# Build
+[Bb]in/
+[Oo]bj/
+
+# Visual Studio / Rider / VS Code
+.vs/
+.vscode/
+*.user
+*.suo
+
+# EF Core / dotnet-tools (local)
+*.sln.docstates
+
+# LocalDB
+*.mdf
+*.ldf

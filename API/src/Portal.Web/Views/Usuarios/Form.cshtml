@@ -1,0 +1,34 @@
+@using Portal.Domain.Users
+@model UsuarioViewModel
+@{ ViewData["Title"] = Model.Id == 0 ? "Novo usuário" : "Editar usuário"; }
+<h1 class="h4 mb-1">@ViewData["Title"]</h1>
+<p class="text-muted">Cliente: <strong>@Model.TenantName</strong></p>
+<form method="post" class="col-md-6">
+    <div asp-validation-summary="ModelOnly" class="alert alert-danger py-2"></div>
+    <div class="mb-3"><label asp-for="Name" class="form-label"></label><input asp-for="Name" class="form-control" /><span asp-validation-for="Name" class="text-danger small"></span></div>
+    <div class="mb-3"><label asp-for="Email" class="form-label"></label><input asp-for="Email" class="form-control" autocomplete="off" /><span asp-validation-for="Email" class="text-danger small"></span></div>
+    <div class="mb-3">
+        <label asp-for="Role" class="form-label"></label>
+        @if (Model.Role == UserRole.SuperAdmin)
+        {
+            <input class="form-control" value="Superadmin" disabled /><input type="hidden" asp-for="Role" />
+        }
+        else
+        {
+            <select asp-for="Role" class="form-select">
+                <option value="@UserRole.Portaria">Portaria (registra)</option>
+                <option value="@UserRole.Administrador">Administrador do cliente</option>
+            </select>
+        }
+        <span asp-validation-for="Role" class="text-danger small"></span>
+    </div>
+    <div class="mb-3">
+        <label asp-for="Senha" class="form-label"></label>
+        <input asp-for="Senha" class="form-control" autocomplete="new-password" />
+        <span asp-validation-for="Senha" class="text-danger small"></span>
+        @if (Model.Id != 0) { <div class="form-text">Deixe em branco para manter a senha atual.</div> }
+    </div>
+    <div class="form-check mb-3"><input asp-for="Active" class="form-check-input" /><label asp-for="Active" class="form-check-label"></label></div>
+    <button class="btn btn-primary" type="submit">Salvar</button>
+    <a asp-action="Index" asp-route-tenantId="@Model.TenantId" class="btn btn-link">Cancelar</a>
+</form>

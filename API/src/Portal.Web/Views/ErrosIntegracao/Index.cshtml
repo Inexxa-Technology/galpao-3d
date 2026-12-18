@@ -1,0 +1,60 @@
+@using Portal.Domain.Integration
+@model IReadOnlyList<IntegrationError>
+@inject Portal.Web.LocalTime Hora
+@{
+    ViewData["Title"] = "Erros de integração";
+    int tenantId = (int?)ViewBag.TenantId ?? 0;
+    string origem = ViewBag.Origem ?? "";
+    string busca = ViewBag.Busca ?? "";
+    int pagina = ViewBag.Pagina, paginas = ViewBag.Paginas, total = ViewBag.Total;
+}
+<h1 class="h4 mb-3">Erros de integração</h1>
+<form method="get" class="row g-2 mb-3">
+    <div class="col-md-3">
+        <select name="tenantId" class="form-select form-select-sm">
+            <option value="">Todos os clientes</option>
+            @foreach (var c in (IEnumerable<dynamic>)ViewBag.Clientes)
+            {
+                <option value="@c.Id" selected="@(c.Id == tenantId)">@c.Name</option>
+            }
+        </select>
+    </div>
+    <div class="col-md-2">
+        <select name="origem" class="form-select form-select-sm">
+            <option value="">Todas as origens</option>
+            @foreach (var o in new[] { "LN", "ION", "Rede" })
+            {
+                <option value="@o" selected="@(o == origem)">@o</option>
+            }
+        </select>
+    </div>
+    <div class="col-md-4"><input name="busca" value="@busca" class="form-control form-control-sm" placeholder="Buscar: mensagem, função, usuário ou #código" /></div>
+    <div class="col-md-2"><button class="btn btn-primary btn-sm" type="submit">Filtrar</button> <a asp-action="Index" class="btn btn-link btn-sm">Limpar</a></div>
+</form>
+<p class="text-muted small">@total erro(s).</p>
+<table class="table table-sm align-middle">
+    <thead><tr><th>Código</th><th>Quando</th><th>Cliente</th><th>Origem</th><th>Função</th><th>HTTP</th><th>Mensagem</th><th></th></tr></thead>
+    <tbody>
+    @foreach (var e in Model)
+    {
+        <tr>
+            <td>#@e.Id</td>
+            <td class="text-nowrap">@Hora.FromUtc(e.OccurredUtc).ToString("dd/MM/yyyy HH:mm:ss")</td>
+            <td>@e.TenantName <span class="text-muted small">@e.Environment</span></td>
+            <td>@e.Source</td>
+            <td>@e.Operation</td>
+            <td>@e.HttpStatus</td>
+            <td class="text-break">@e.Message</td>
+            <td><a asp-action="Detalhe" asp-route-id="@e.Id" class="btn btn-outline-secondary btn-sm">Detalhe</a></td>
+        </tr>
+    }
+    </tbody>
+</table>
+@if (paginas > 1)
+{
+    <nav class="d-flex gap-2 align-items-center">
+        @if (pagina > 1) { <a class="btn btn-outline-secondary btn-sm" asp-action="Index" asp-route-pagina="@(pagina - 1)" asp-route-tenantId="@(tenantId == 0 ? null : tenantId)" asp-route-origem="@origem" asp-route-busca="@busca">Anterior</a> }
+        <span class="small">Página @pagina de @paginas</span>
+        @if (pagina < paginas) { <a class="btn btn-outline-secondary btn-sm" asp-action="Index" asp-route-pagina="@(pagina + 1)" asp-route-tenantId="@(tenantId == 0 ? null : tenantId)" asp-route-origem="@origem" asp-route-busca="@busca">Próxima</a> }
+    </nav>
+}

@@ -1,0 +1,11 @@
+@{ ViewData["Title"] = "Erro"; }
+<div class="alert alert-danger mt-3">
+    <h4 class="alert-heading">Não foi possível concluir a operação</h4>
+    <p class="mb-0">@(ViewData["Mensagem"] as string ?? "Ocorreu um erro inesperado. Tente novamente.")</p>
+    @if (ViewData["Referencia"] is long referencia)
+    {
+        <hr />
+        <p class="mb-0 small">Se o problema continuar, informe o código <strong>#@referencia</strong> ao suporte.</p>
+    }
+</div>
+<a href="javascript:history.back()" class="btn btn-secondary">Voltar</a>

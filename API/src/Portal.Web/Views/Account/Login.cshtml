@@ -1,0 +1,40 @@
+@using Portal.Domain.Tenancy
+@model LoginViewModel
+@{
+    ViewData["Title"] = "Entrar";
+    static string AmbienteNome(EnvironmentKind k) => k switch
+    {
+        EnvironmentKind.Production => "Produção",
+        EnvironmentKind.Homologation => "Homologação",
+        _ => "Desenvolvimento"
+    };
+}
+<div class="row justify-content-center mt-5">
+    <div class="col-md-5 col-lg-4">
+        <h1 class="h3 mb-4 text-center">Portal da Portaria</h1>
+        @if (Model.ClienteNome is not null)
+        {
+            <p class="text-center text-muted mb-4">@Model.ClienteNome · <strong>@AmbienteNome(Model.Ambiente)</strong></p>
+        }
+        else
+        {
+            <p class="text-center text-muted mb-4">Acesso da plataforma</p>
+        }
+        <form asp-controller="Account" asp-action="Login" method="post">
+            <input type="hidden" asp-for="ReturnUrl" />
+            <input type="hidden" asp-for="IonTenant" />
+            <div asp-validation-summary="ModelOnly" class="alert alert-danger py-2" role="alert"></div>
+            <div class="mb-3">
+                <label asp-for="Email" class="form-label"></label>
+                <input asp-for="Email" class="form-control" autofocus autocomplete="username" />
+                <span asp-validation-for="Email" class="text-danger small"></span>
+            </div>
+            <div class="mb-3">
+                <label asp-for="Senha" class="form-label"></label>
+                <input asp-for="Senha" class="form-control" autocomplete="current-password" />
+                <span asp-validation-for="Senha" class="text-danger small"></span>
+            </div>
+            <button type="submit" class="btn btn-primary w-100">Entrar</button>
+        </form>
+    </div>
+</div>

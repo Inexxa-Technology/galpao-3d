@@ -1,0 +1,47 @@
+@using Portal.Domain.Tenancy
+@model AmbienteViewModel
+@{ ViewData["Title"] = Model.Existente ? "Editar ambiente" : "Novo ambiente"; }
+<h1 class="h4 mb-1">@ViewData["Title"]</h1>
+<p class="text-muted">Cliente: <strong>@Model.TenantName</strong></p>
+<form method="post" enctype="multipart/form-data" class="col-md-7">
+    <div asp-validation-summary="ModelOnly" class="alert alert-danger py-2"></div>
+    <div class="mb-3">
+        <label asp-for="Kind" class="form-label"></label>
+        @if (Model.Existente)
+        {
+            <input class="form-control" value="@Model.Kind" disabled />
+            <input type="hidden" asp-for="Kind" />
+        }
+        else
+        {
+            <select asp-for="Kind" class="form-select">
+                <option value="@EnvironmentKind.Development">Desenvolvimento</option>
+                <option value="@EnvironmentKind.Homologation">Homologação</option>
+                <option value="@EnvironmentKind.Production">Produção</option>
+            </select>
+        }
+        <span asp-validation-for="Kind" class="text-danger small"></span>
+    </div>
+    <div class="mb-3"><label asp-for="LnCompany" class="form-label"></label><input asp-for="LnCompany" class="form-control" /><span asp-validation-for="LnCompany" class="text-danger small"></span></div>
+    <div class="mb-3">
+        <label asp-for="IonApi" class="form-label"></label>
+        <input asp-for="IonApi" type="file" accept=".ionapi,application/json" class="form-control" />
+        <span asp-validation-for="IonApi" class="text-danger small"></span>
+        <div class="form-text">
+            Credenciais de Backend Service do ION (com saak/sask). Client secret e secret key são gravados criptografados.
+            @if (Model.Existente) { <span>Envie um novo arquivo só se quiser trocar as credenciais.</span> }
+        </div>
+    </div>
+    @if (Model.Existente)
+    {
+        <dl class="row small text-muted">
+            <dt class="col-sm-4">Tenant ION</dt><dd class="col-sm-8">@Model.IonTenantId</dd>
+            <dt class="col-sm-4">Client ID</dt><dd class="col-sm-8 text-break">@Model.ClientId</dd>
+            <dt class="col-sm-4">Access key</dt><dd class="col-sm-8 text-break">@Model.ServiceAccessKey</dd>
+            <dt class="col-sm-4">API Gateway</dt><dd class="col-sm-8 text-break">@Model.ApiBaseUrl</dd>
+        </dl>
+    }
+    <div class="form-check mb-3"><input asp-for="Active" class="form-check-input" /><label asp-for="Active" class="form-check-label"></label></div>
+    <button class="btn btn-primary" type="submit">Salvar</button>
+    <a asp-controller="Clientes" asp-action="Index" class="btn btn-link">Cancelar</a>
+</form>

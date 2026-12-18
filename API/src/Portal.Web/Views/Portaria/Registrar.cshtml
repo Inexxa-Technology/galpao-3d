@@ -1,0 +1,59 @@
+@using System.Text.Json
+@model NovoRegistroViewModel
+@{
+    ViewData["Title"] = "Novo Registro de Portaria";
+    var notasIniciais = JsonSerializer.Serialize(Model.Notas.Select(n => new { chave = n.Chave }),
+        new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    var problemas = JsonSerializer.Serialize((ViewBag.ChavesComProblema as List<string>) ?? [],
+        new JsonSerializerOptions(JsonSerializerDefaults.Web));
+}
+<h1 class="h3 mb-3">Novo Registro de Portaria</h1>
+
+<form asp-action="Registrar" method="post" id="form-registro" data-notas="@notasIniciais" data-problemas="@problemas">
+    <div asp-validation-summary="All" class="alert alert-danger py-2" role="alert"></div>
+
+    <div class="row g-3">
+        <div class="col-md-6">
+            <label asp-for="Motorista" class="form-label"></label>
+            <input asp-for="Motorista" class="form-control form-control-lg" maxlength="60" autocomplete="off"
+                   data-proximo="Placa" />
+        </div>
+        <div class="col-md-3">
+            <label asp-for="Placa" class="form-label"></label>
+            <input asp-for="Placa" class="form-control form-control-lg text-uppercase placa" maxlength="8"
+                   autocomplete="off" placeholder="ABC1D23" data-proximo="leitura" />
+        </div>
+    </div>
+
+    <hr class="my-4" />
+
+    <label for="leitura" class="form-label fw-semibold">Leitura da NF-e</label>
+    <div class="input-group input-group-lg">
+        <input id="leitura" class="form-control font-monospace" autocomplete="off"
+               placeholder="Passe o leitor no código de barras do DANFE (ou digite a chave e tecle Enter)" />
+        <button type="button" id="btn-adicionar-chave" class="btn btn-primary">Adicionar</button>
+    </div>
+
+    <button type="button" id="btn-notas-sistema" class="btn btn-outline-primary btn-sm mt-2"
+            data-url="@Url.Action("NotasSistema")">Escolher entre as notas do sistema</button>
+    <div id="painel-notas" class="card card-body mt-2 d-none">
+        <div id="notas-sistema"></div>
+    </div>
+
+    <table class="table table-sm align-middle mt-2">
+        <thead>
+            <tr><th style="width:3rem">#</th><th>Chave de Acesso</th><th>Emitente</th><th>Nº / Série</th><th></th></tr>
+        </thead>
+        <tbody id="notas"></tbody>
+    </table>
+    <div id="notas-hidden"></div>
+
+    <div class="d-flex gap-2 mt-3">
+        <button type="submit" id="btn-registrar" class="btn btn-primary btn-lg">Registrar</button>
+        <a asp-action="Index" class="btn btn-outline-secondary btn-lg">Cancelar</a>
+    </div>
+</form>
+
+@section Scripts {
+    <script src="~/js/leitura-nfe.js" asp-append-version="true"></script>
+}

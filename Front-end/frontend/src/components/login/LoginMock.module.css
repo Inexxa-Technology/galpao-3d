@@ -1,0 +1,30 @@
+.pagina {
+  min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+  background: #eef1ee; color: #17191c; font-size: 14px; padding: 24px;
+}
+.cartao {
+  width: min(380px, 100%); background: #f6f8f5; border-radius: 20px; padding: 28px;
+  display: flex; flex-direction: column; gap: 14px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
+}
+.cartao h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; }
+.cartao label { display: flex; flex-direction: column; gap: 4px; color: #5f6468; }
+.cartao input, .cartao select {
+  padding: 10px 12px; border: 1px solid rgba(23, 25, 28, 0.15); border-radius: 10px;
+  background: #fff; color: #17191c; font: inherit;
+}
+.cartao > button[type='submit'] {
+  border: 0; border-radius: 10px; padding: 11px; background: #3874fc; color: #fff;
+  font: inherit; cursor: pointer;
+}
+.cartao > button[type='submit']:disabled { opacity: 0.5; cursor: default; }
+.erro { background: #fbd5d9; color: #b01f30; padding: 9px 12px; border-radius: 10px; }
+.dica { color: #5f6468; font-size: 12px; }
+.dica summary { cursor: pointer; }
+.dica p { margin: 8px 0 4px; }
+.dica ul { margin: 0; padding-left: 16px; }
+.dica li { margin: 2px 0; }
+.dica button { border: 0; background: none; color: #1f57d6; cursor: pointer; padding: 0; font: inherit; }
+.dica code { background: #e2e4e3; padding: 1px 5px; border-radius: 4px; }
+
+.fixo { margin: 0; padding: 9px 12px; border-radius: 10px; background: #e2e4e3; color: #5f6468; font-size: 12px; }
+.fixo code { background: #fff; padding: 1px 5px; border-radius: 4px; color: #17191c; }

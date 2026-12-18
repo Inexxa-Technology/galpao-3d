@@ -1,0 +1,38 @@
+@model NotasSistemaViewModel
+@{ var pg = Model.Pagina; }
+@if (pg.Items.Count == 0)
+{
+    <div class="alert alert-light border mb-0">Nenhuma nota liberada e ainda não lida na portaria.</div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-2">
+            <thead class="table-light">
+                <tr><th>Nº</th><th>Fornecedor</th><th>CNPJ</th><th>Saída</th><th></th></tr>
+            </thead>
+            <tbody>
+                @foreach (var n in pg.Items)
+                {
+                    <tr>
+                        <td class="fw-semibold">@n.Number</td>
+                        <td>@n.CompanyName</td>
+                        <td class="small text-nowrap">@n.Cnpj</td>
+                        <td class="small text-nowrap">@(n.ExitUtc is { } d ? Hora.Format(d) : "")</td>
+                        <td class="text-end">
+                            <button type="button" class="btn btn-outline-primary btn-sm btn-adicionar"
+                                    data-chave="@n.AccessKey">Adicionar</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <div class="d-flex justify-content-between align-items-center">
+        <button type="button" class="btn btn-outline-secondary btn-sm btn-pagina" data-pagina="@(pg.Page - 1)"
+                disabled="@(pg.Page <= 1)">&laquo; Anterior</button>
+        <span class="small text-muted">Página @pg.Page</span>
+        <button type="button" class="btn btn-outline-secondary btn-sm btn-pagina" data-pagina="@(pg.Page + 1)"
+                disabled="@(!pg.HasNext)">Próxima &raquo;</button>
+    </div>
+}

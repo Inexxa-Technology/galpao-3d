@@ -1,0 +1,27 @@
+@inject Microsoft.Extensions.Options.IOptions<PortariaOptions> Opcoes
+@model PortariaListaViewModel
+@{ ViewData["Title"] = "Registros de Portaria"; }
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0">Registros de Portaria</h1>
+    <a asp-action="Registrar" class="btn btn-primary btn-lg">Novo Registro</a>
+</div>
+<div id="lista" data-url="@Url.Action("Lista")" data-intervalo="@Opcoes.Value.SegundosAtualizacao">
+    <partial name="_Lista" model="Model" />
+</div>
+
+@section Scripts {
+    <script>
+        (() => {
+            const el = document.getElementById('lista');
+            const ms = Number(el.dataset.intervalo) * 1000;
+            async function atualizar() {
+                try {
+                    const r = await fetch(el.dataset.url, { headers: { 'X-Requested-With': 'fetch' } });
+                    if (r.redirected) { location.reload(); return; } // sessão expirou
+                    if (r.ok) el.innerHTML = await r.text();
+                } catch { /* sem rede: tenta no próximo ciclo */ }
+            }
+            setInterval(atualizar, ms);
+        })();
+    </script>
+}

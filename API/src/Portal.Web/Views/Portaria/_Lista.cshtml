@@ -1,0 +1,105 @@
+@model PortariaListaViewModel
+@if (Model.Registros.Count == 0)
+{
+    <div class="alert alert-light border">Nenhum registro de portaria em aberto.</div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 border">
+            <thead class="table-light">
+                <tr>
+                    <th>Placa</th>
+                    <th>Motorista</th>
+                    <th>Notas</th>
+                    <th>Registrado em</th>
+                    <th>Aprovação</th>
+                    <th class="text-end">Situação</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var c in Model.Registros)
+                {
+                    var aprovado = c.Status == GateEntryStatus.Aprovado;
+                    var devolver = c.InvoicesToReturn.Select(n => string.IsNullOrEmpty(n.Number) ? n.AccessKey[^Math.Min(8, n.AccessKey.Length)..] : n.Number).ToList();
+                    var id = new DateTimeOffset(DateTime.SpecifyKind(c.CheckInUtc, DateTimeKind.Utc)).ToUnixTimeSeconds();
+                    <tr class="@(aprovado ? "table-success" : "")">
+                        <td class="placa fs-5">@c.LicensePlate</td>
+                        <td>@c.DriverName</td>
+                        <td>
+                            @foreach (var n in c.Invoices)
+                            {
+                                var rotulo = string.IsNullOrEmpty(n.Number) ? "s/ nº" : n.Number;
+                                switch (n.Status)
+                                {
+                                    case GateInvoiceStatus.Rejeitada:
+                                        <span class="badge bg-danger me-1" title="Nota recusada: o material volta ao fornecedor">@rotulo · devolver</span>
+                                        break;
+                                    case GateInvoiceStatus.Aprovada:
+                                        <span class="badge bg-success me-1" title="Nota liberada pelo Fiscal">@rotulo</span>
+                                        break;
+                                    default:
+                                        <span class="badge bg-warning text-dark me-1" title="Nota ainda aberta no Fiscal">@rotulo · em verificação</span>
+                                        break;
+                                }
+                            }
+                        </td>
+                        <td class="text-nowrap">@Hora.Format(c.CheckInUtc)</td>
+                        <td class="small">
+                            @if (aprovado)
+                            {
+                                <span>às @Hora.Hour(c.ApprovedUtc) por @c.ApprovedBy</span>
+                            }
+                        </td>
+                        <td class="text-end text-nowrap">
+                            @if (aprovado)
+                            {
+                                var aviso = devolver.Count > 0
+                                    ? $"\n\nATENÇÃO: devolver ao fornecedor a(s) nota(s) nº {string.Join(", ", devolver)}."
+                                    : "";
+                                <span class="badge bg-success fs-6 me-2">PODE SAIR</span>
+                                <form asp-action="Liberar" method="post" class="d-inline"
+                                      onsubmit="return confirm('Confirmar a saída do caminhão @c.LicensePlate?@aviso');">
+                                    <input type="hidden" name="id" value="@id" />
+                                    <input type="hidden" name="placa" value="@c.LicensePlate" />
+                                    <button type="submit" class="btn btn-success">Liberar saída</button>
+                                </form>
+                                <form asp-action="Remover" method="post" class="d-inline"
+                                      onsubmit="return confirm('Remover o registro do caminhão @c.LicensePlate? Use só se foi criado errado; depois é possível registrar de novo.');">
+                                    <input type="hidden" name="id" value="@id" />
+                                    <input type="hidden" name="placa" value="@c.LicensePlate" />
+                                    <button type="submit" class="btn btn-outline-danger btn-sm">Remover</button>
+                                </form>
+                                @if (devolver.Count > 0)
+                                {
+                                    <div class="text-danger fw-semibold small mt-1">Devolver a(s) nota(s) nº @string.Join(", ", devolver)</div>
+                                }
+                            }
+                            else
+                            {
+                                <span class="badge bg-warning text-dark fs-6 me-2">Na Portaria</span>
+                                <form asp-action="Remover" method="post" class="d-inline"
+                                      onsubmit="return confirm('Remover o registro do caminhão @c.LicensePlate? Use só se foi criado errado; depois é possível registrar de novo.');">
+                                    <input type="hidden" name="id" value="@id" />
+                                    <input type="hidden" name="placa" value="@c.LicensePlate" />
+                                    <button type="submit" class="btn btn-outline-danger btn-sm">Remover</button>
+                                </form>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+<p class="text-muted small mt-3">
+    Atualizado às @Hora.FromUtc(Model.AtualizadoEmUtc).ToString("HH:mm:ss").
+    @if (Model.HorasAprovadosVisiveis > 0)
+    {
+        <text>Registros aprovados ficam na lista por @Model.HorasAprovadosVisiveis h ou até a saída ser liberada.</text>
+    }
+    else
+    {
+        <text>Registros aprovados ficam na lista até a saída ser liberada.</text>
+    }
+</p>
