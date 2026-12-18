@@ -1,0 +1,75 @@
+/* Usa as cores e a fonte definidas em .tela (Galpao3D.module.css) */
+.pa-pagina { display: flex; flex-direction: column; gap: 16px; padding: 18px 24px 24px; }
+
+.pa-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
+.pa-topo h1 { font-size: 36px; font-weight: 380; letter-spacing: -0.025em; line-height: 1.05; }
+
+.pa-conteudo { flex: 1; min-height: 0; }
+.pa-aba { display: flex; flex-direction: column; gap: 12px; height: 100%; }
+
+.pa-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.pa-busca, .pa-seletor {
+  height: 40px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--tinta);
+  font: inherit;
+  font-size: 14px;
+}
+.pa-busca { flex: 1; min-width: 220px; }
+.pa-busca::placeholder { color: #6b7074; }
+.pa-seletor { min-width: 150px; cursor: pointer; }
+.pa-contagem { padding: 0 6px; font-size: 13px; color: var(--tinta-2); font-variant-numeric: tabular-nums; }
+.pa-opcao { display: flex; align-items: center; gap: 8px; padding: 0 6px; font-size: 14px; cursor: pointer; }
+.pa-opcao input { width: 16px; height: 16px; accent-color: var(--azul); }
+
+.pa-tabela {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 20px;
+  background: #f8f9f7;
+  box-shadow: 0 14px 36px rgba(60, 70, 90, 0.08);
+  scrollbar-width: thin;
+  scrollbar-color: #c3c8cb transparent;
+}
+.pa-tabela table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; }
+.pa-tabela th, .pa-tabela td { padding: 9px 16px; text-align: left; white-space: nowrap; }
+.pa-tabela th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 12px;
+  border-bottom: 1px solid #d9dddc;
+  background: #eceeeb;
+  color: var(--tinta-2);
+  font-size: 13px;
+  font-weight: 550;
+}
+.pa-tabela td { border-bottom: 1px solid #e8ebe9; }
+.pa-tabela tbody tr:hover td { background: #edf2fd; }
+.pa-tabela tbody tr:last-child td { border-bottom: 0; }
+.pa-tabela .pa-num { text-align: right; font-variant-numeric: tabular-nums; }
+.pa-ordenavel { cursor: pointer; user-select: none; }
+.pa-tabela .pa-ordenavel:hover, .pa-tabela .pa-ordenavel[aria-sort] { color: var(--tinta); }
+.pa-seta { margin-left: 5px; font-size: 10px; color: var(--azul-texto); }
+.pa-tabela .pa-vazio { padding: 48px 16px; text-align: center; color: var(--tinta-2); }
+
+.pa-selo { display: inline-block; padding: 3px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
+.pa-filtros .pa-selo { padding: 7px 14px; font-size: 13px; }
+.pa-ruim { color: #a81425; background: #fbdfe1; }
+.pa-bom { color: #17593e; background: #def0e7; }
+.pa-negativo { color: #b3172a; font-weight: 600; }
+.pa-positivo { color: #1a6b49; font-weight: 600; }
+
+.pa-limite { text-align: center; font-size: 13px; color: var(--tinta-2); }
+.pa-semDados { display: grid; place-items: center; height: 100%; }
+.pa-semDados p { padding: 24px 36px; border-radius: 20px; background: rgba(255, 255, 255, 0.75); font-size: 16px; font-weight: 550; }
+
+@media (max-width: 760px) {
+  .pa-pagina { padding: 14px; }
+  .pa-topo h1 { font-size: 28px; }
+}
