@@ -1811,8 +1811,8 @@ export default function Galpao3D({
       <div className={estilos.camada} data-painel={caixaSelecionada ? 'aberto' : undefined}>
         <header className={estilos.cabecalho}>
           <div className={estilos.marca}>
-            <strong>PROTECTA</strong>
-            <span>Proteção a toda Prova</span>
+            <strong>Inexxa</strong>
+            <span>Nexxa EcoSystem</span>
           </div>
 
           <div>{navegacao}</div>
