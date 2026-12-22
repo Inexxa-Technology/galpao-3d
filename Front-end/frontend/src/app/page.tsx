@@ -35,25 +35,8 @@ export default function Home() {
   const [visao, setVisao] = useState<Visao>('3d');
   const [isAdmin, setIsAdmin] = useState(false);
 
-  // Pergunta ao backend se quem está logado é admin, para mostrar
-  // (ou não) o atalho para a tela de cadastro de usuários.
-  useEffect(() => {
-    let ativo = true;
 
-    (async () => {
-      try {
-        const resposta = await apiFetch('/admin/me');
-        const dados = await resposta.json();
-        if (ativo) setIsAdmin(Boolean(dados.isAdmin));
-      } catch {
-        if (ativo) setIsAdmin(false);
-      }
-    })();
 
-    return () => {
-      ativo = false;
-    };
-  }, []);
 
   // Lista de armazéns (botões de navegação), atualizada a cada 30 s.
   useEffect(() => {

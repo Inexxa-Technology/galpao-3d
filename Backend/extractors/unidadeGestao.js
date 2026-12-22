@@ -13,7 +13,7 @@ async function chamarToken(campos) {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams(campos),
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(60_000),
     });
     if (!resposta.ok) {
         throw new Error(`Token falhou: ${resposta.status} ${await resposta.text()}`);

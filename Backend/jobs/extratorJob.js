@@ -33,7 +33,7 @@ export async function iniciarExtrator() {
 
             console.log(
                 'Primeira unidade no Scene Store:',
-                obterUnidades()[0]
+                (await obterUnidades())[0]
             );
 
             console.log(

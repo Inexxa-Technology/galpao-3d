@@ -3,14 +3,18 @@ import { obterUnidades } from '../store/sceneStore.js';
 
 const router = express.Router();
 
-router.get('/', (req, res) => {
-    const unidades = obterUnidades(req.query.armazem);
+router.get('/', async (req, res) => {
+    try {
+        const unidades = await obterUnidades(req.query.armazem);
 
-    res.json({
-        total: unidades.length,
-        unidades
-    });
+        res.json({
+            total: unidades.length,
+            unidades
+        });
+    } catch (erro) {
+        console.error('Erro ao listar unidades:', erro);
+        res.status(500).json({ erro: 'Não foi possível listar as unidades.' });
+    }
 });
 
-export default router; 
-// faz a rota /api/unidades que retorna as unidades de gestão, filtradas por armazém, se fornecido.
+export default router;

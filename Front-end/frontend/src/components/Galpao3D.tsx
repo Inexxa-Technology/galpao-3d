@@ -1399,7 +1399,7 @@ function Ambiente({
       {/* Prateleiras vindas do Excel */}
       {prateleiras.map((prateleira) => (
         <Prateleira
-          key={prateleira.nome}
+          key={`${prateleira.armazem ?? 'todos'}-${prateleira.nome}`}
           config={prateleira}
           destaque={foco?.nome === prateleira.nome}
           apagada={
@@ -1488,6 +1488,18 @@ export default function Galpao3D({
 
   const unidadesERP = unidades as unknown as UnidadeERP[];
 
+  // Abre já num armazém: sem isso a cena mistura as prateleiras de todos.
+  // O ref garante que isso aconteça uma vez só, e não a cada atualização.
+  const armazemEscolhido = useRef(false);
+
+  useEffect(() => {
+    if (armazemEscolhido.current) return;
+    if (armazemAtual || armazens.length === 0) return;
+
+    armazemEscolhido.current = true;
+    onSelecionarArmazem?.(armazens[0].codigo);
+  }, [armazens, armazemAtual, onSelecionarArmazem]);
+
   useEffect(() => {
     let ativo = true;
 
@@ -1515,7 +1527,12 @@ export default function Galpao3D({
           setPrateleiras(
             lista.filter((p) => {
               const dono = String(p.armazem ?? '').trim().toUpperCase();
-              return !alvo || !dono || dono === alvo;
+
+              // Sem armazém escolhido, só as prateleiras compartilhadas
+              // (sem dono). Assim a tela não empilha as de todos os armazéns.
+              if (!alvo) return !dono;
+
+              return !dono || dono === alvo;
             }),
           );
         }
@@ -1594,6 +1611,7 @@ export default function Galpao3D({
 
       return {
         nome: prateleira.nome,
+        armazem: prateleira.armazem ?? null,
         capacidade,
         ocupadas,
         livres,
@@ -2102,8 +2120,7 @@ export default function Galpao3D({
               <div className={estilos.prateleiras}>
                 {indicadores.ocupacaoPorPrateleira.map((prateleira) => (
                   <button
-                  
-                    key={prateleira.nome}
+                    key={`${prateleira.armazem ?? 'todos'}-${prateleira.nome}`}
                     type="button"
                     onClick={() => focarPrateleira(prateleira.nome)}
                     title="Ver esta prateleira no 3D"
