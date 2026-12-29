@@ -11,8 +11,8 @@ import {
 
 export type Zona = { id: string; u0: number; u1: number; v0: number; v1: number };
 
-// O piso da referência é quase quadrado: 975 × 1070 unidades medidas.
-export const PROPORCAO_PISO = 1070 / 975;
+
+export const PROPORCAO_PISO = 2200 / 1500;
 export const LARGURA_BASE = 38; // menor largura do piso, em metros
 export const INICIO_DOCAS = 0.69; // onde acaba o piso e começa o asfalto
 

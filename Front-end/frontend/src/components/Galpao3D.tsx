@@ -29,6 +29,14 @@ interface PrateleiraConfig {
   // Armazém dono da prateleira (coluna "Armazém" do Excel).
   // Ausente/null: a prateleira aparece em todos os armazéns.
   armazem?: string | null;
+  // Altura de cada coluna, da coluna "Níveis por coluna" do Excel. A lista
+  // pode ser menor que o número de colunas: o último valor vale para o resto.
+  // Ausente/null: todas as colunas usam "Qtd. Níveis".
+  niveisPorColuna?: number[] | null;
+  // Primeiro nível do ERP coberto por esta linha (coluna "Início" do Excel).
+  // É o que permite cadastrar a mesma prateleira em dois trechos separados
+  // do galpão, cada um com a sua origem. Ausente/null: começa no nível 1.
+  inicio?: number | null;
 }
 
 interface Galpao3DProps {
@@ -188,16 +196,97 @@ function interpretarPosicaoERP(unidade: UnidadeERP) {
 
 
 
+// Primeiro e último nível do ERP cobertos por este trecho da prateleira.
+function inicioDaPrateleira(config: PrateleiraConfig) {
+  const valor = Number(config.inicio);
+  return Number.isInteger(valor) && valor >= 1 ? valor : 1;
+}
+
+function fimDaPrateleira(config: PrateleiraConfig) {
+  return (
+    inicioDaPrateleira(config) + Math.max(config.posicoesPorNivel, 1) - 1
+  );
+}
+
+// Altura de cada coluna do trecho, já preenchida até o número de colunas.
+function niveisPorColunaDe(config: PrateleiraConfig): number[] {
+  const colunas = Math.max(config.posicoesPorNivel, 1);
+  const lista = Array.isArray(config.niveisPorColuna)
+    ? config.niveisPorColuna
+    : [];
+  const ultimo = lista[lista.length - 1];
+
+  return Array.from({ length: colunas }, (_, i) => {
+    if (Number.isInteger(lista[i]) && lista[i] >= 1) return lista[i];
+    if (Number.isInteger(ultimo) && ultimo >= 1) return ultimo;
+    return Math.max(config.qtdNiveis, 1);
+  });
+}
+
+// Altura da coluna que atende um nível do ERP.
+function alturaDaColuna(config: PrateleiraConfig, nivel: number) {
+  return niveisPorColunaDe(config)[nivel - inicioDaPrateleira(config)] ?? 0;
+}
+
+// Trechos contíguos de colunas que passam num teste. Serve para desenhar uma
+// tábua só por faixa, em vez de uma por coluna.
+function faixasDeColunas(colunas: number, cabe: (i: number) => boolean) {
+  const faixas: { de: number; ate: number }[] = [];
+  let de: number | null = null;
+
+  for (let i = 0; i < colunas; i += 1) {
+    if (cabe(i)) {
+      if (de === null) de = i;
+    } else if (de !== null) {
+      faixas.push({ de, ate: i - 1 });
+      de = null;
+    }
+  }
+  if (de !== null) faixas.push({ de, ate: colunas - 1 });
+
+  return faixas;
+}
+
+// Trechos de colunas que têm exatamente a mesma altura.
+function faixasDeMesmaAltura(niveis: number[]) {
+  const faixas: { de: number; ate: number }[] = [];
+  let de = 0;
+
+  for (let i = 1; i <= niveis.length; i += 1) {
+    if (i === niveis.length || niveis[i] !== niveis[de]) {
+      faixas.push({ de, ate: i - 1 });
+      de = i;
+    }
+  }
+
+  return faixas;
+}
+
 function enderecoCabeNaPrateleira(
   config: PrateleiraConfig,
   nivel: number,
   posicao: number,
 ) {
   return (
-    nivel >= 1 &&
     posicao >= 1 &&
-    nivel <= config.posicoesPorNivel &&
-    posicao <= config.qtdNiveis
+    nivel >= inicioDaPrateleira(config) &&
+    nivel <= fimDaPrateleira(config) &&
+    posicao <= alturaDaColuna(config, nivel)
+  );
+}
+
+// Trecho da prateleira que cobre este nível. Uma prateleira partida em dois
+// tem duas linhas com o mesmo nome, e é o nível que diz qual delas usar.
+function acharPrateleira(
+  prateleiras: PrateleiraConfig[],
+  nome: string,
+  nivel: number,
+) {
+  return prateleiras.find(
+    (p) =>
+      p.nome.trim().toUpperCase() === nome &&
+      nivel >= inicioDaPrateleira(p) &&
+      nivel <= fimDaPrateleira(p),
   );
 }
 
@@ -226,8 +315,10 @@ function calcularCoordenadasCaixa(
     return null;
   }
 
-  // A coluna (L) define o deslocamento ao longo da prateleira.
-  const deslocamentoColuna = (nivel - 1) * obterLarguraVaga(config);
+  // A coluna (L) define o deslocamento ao longo da prateleira, contado a
+  // partir do primeiro nível deste trecho.
+  const deslocamentoColuna =
+    (nivel - inicioDaPrateleira(config)) * obterLarguraVaga(config);
   const vertical = config.orientacao === 'vertical';
 
   const x = vertical
@@ -262,31 +353,39 @@ function Prateleira({
   config,
   destaque = false,
   apagada = false,
+  onSelecionarVaga,
 }: {
   config: PrateleiraConfig;
   destaque?: boolean;
   // Com uma busca ativa, as prateleiras sem o item ficam translúcidas.
   apagada?: boolean;
+  // Clique numa vaga qualquer, mesmo vazia: devolve o endereço do ERP.
+  onSelecionarVaga?: (nivel: number, posicao: number) => void;
 }) {
-  const {
-    nome,
-    origemX,
-    origemY,
-    origemZ,
-    qtdNiveis,
-    posicoesPorNivel,
-    orientacao,
-  } = config;
+  const { nome, origemX, origemY, origemZ, orientacao } = config;
 
   const larguraVaga = obterLarguraVaga(config);
-  const largura = Math.max(posicoesPorNivel, 1) * larguraVaga;
-  const altura = Math.max(qtdNiveis, 1) * ALTURA_NIVEL;
+  const colunas = Math.max(config.posicoesPorNivel, 1);
+  // Cada coluna pode ter a sua altura: a "A" começa com 7 níveis e segue com 6.
+  const niveis = niveisPorColunaDe(config);
+  const maxNiveis = Math.max(...niveis, 1);
+
+  const largura = colunas * larguraVaga;
+  const altura = maxNiveis * ALTURA_NIVEL;
 
   const inicioX = -largura / 2;
   const frenteZ = PROFUNDIDADE_PRATELEIRA / 2;
 
-  const deslocamento =
-    (larguraVaga * (Math.max(posicoesPorNivel, 1) - 1)) / 2;
+  // Centro e largura de um trecho de colunas, para desenhar uma peça só.
+  const medir = (faixa: { de: number; ate: number }) => {
+    const quantas = faixa.ate - faixa.de + 1;
+    return {
+      centro: inicioX + (faixa.de + quantas / 2) * larguraVaga,
+      largura: quantas * larguraVaga,
+    };
+  };
+
+  const deslocamento = (larguraVaga * (colunas - 1)) / 2;
 
   const posicaoGrupo: [number, number, number] =
     orientacao === 'vertical'
@@ -314,18 +413,20 @@ function Prateleira({
 
   return (
     <group position={posicaoGrupo} rotation={[0, rotacaoY, 0]}>
-      {/* Pilares metálicos frontais e traseiros */}
-      {Array.from({ length: posicoesPorNivel + 1 }).map((_, i) => {
+      {/* Pilares: cada um sobe até a mais alta das colunas vizinhas */}
+      {Array.from({ length: colunas + 1 }).map((_, i) => {
         const x = inicioX + i * larguraVaga;
+        const alturaPilar =
+          Math.max(niveis[i - 1] ?? 0, niveis[i] ?? 0) * ALTURA_NIVEL;
 
         return [-frenteZ, frenteZ].map((z) => (
           <mesh
             key={`${nome}-pilar-${i}-${z}`}
-            position={[x, altura / 2, z]}
+            position={[x, alturaPilar / 2, z]}
             castShadow
             receiveShadow
           >
-            <boxGeometry args={[0.075, altura + 0.12, 0.075]} />
+            <boxGeometry args={[0.075, alturaPilar + 0.12, 0.075]} />
             <meshStandardMaterial
               key={chaveMaterial}
               color={CINZA_BARRA}
@@ -337,72 +438,109 @@ function Prateleira({
         ));
       })}
 
-      {/* Níveis e travessas: base (nível 0) + um nível por linha + tábua de cobertura no topo */}
-      {Array.from({ length: Math.max(qtdNiveis, 1) + 1 }).map((_, nivel) => {
-        // O nível 0 é a base, rente ao chão; os demais sobem de ALTURA_NIVEL em ALTURA_NIVEL.
+      {/* Tábuas e travessas: em cada nível, uma peça por trecho de colunas
+          que chega àquela altura. O nível 0 é a base, rente ao chão. */}
+      {Array.from({ length: maxNiveis + 1 }).map((_, nivel) => {
         const y = nivel * ALTURA_NIVEL;
 
-        return (
-          <group key={`${nome}-nivel-${nivel}`}>
-            <mesh position={[0, y, 0]} castShadow receiveShadow>
-              <boxGeometry
-                args={[
-                  largura,
-                  ESPESSURA_PRATELEIRA,
-                  PROFUNDIDADE_PRATELEIRA,
-                ]}
-              />
-              <meshStandardMaterial
-                key={chaveMaterial}
-                color={AZUL_PRATELEIRA}
-                metalness={0.1}
-                roughness={0.35}
-                {...materialApagar}
-              />
-            </mesh>
+        return faixasDeColunas(colunas, (i) => niveis[i] >= nivel).map((faixa) => {
+          const { centro, largura: larguraFaixa } = medir(faixa);
 
-            {/* A base (nível 0) não tem travessa: ficaria abaixo do piso. */}
-            {nivel > 0 && (
-              <>
-            {[-frenteZ, frenteZ].map((z) => (
-              <mesh
-                key={`${nome}-travessa-${nivel}-${z}`}
-                position={[0, y - 0.12, z]}
-                castShadow
-              >
-                <boxGeometry args={[largura, 0.055, 0.055]} />
+          return (
+            <group key={`${nome}-nivel-${nivel}-${faixa.de}`}>
+              <mesh position={[centro, y, 0]} castShadow receiveShadow>
+                <boxGeometry
+                  args={[
+                    larguraFaixa,
+                    ESPESSURA_PRATELEIRA,
+                    PROFUNDIDADE_PRATELEIRA,
+                  ]}
+                />
                 <meshStandardMaterial
                   key={chaveMaterial}
-                  color={CINZA_BARRA}
+                  color={AZUL_PRATELEIRA}
                   metalness={0.1}
-                  roughness={0.3}
+                  roughness={0.35}
                   {...materialApagar}
                 />
               </mesh>
-            ))}
-              </>
-            )}
-          </group>
-        );
+
+              {/* A base (nível 0) não tem travessa: ficaria abaixo do piso. */}
+              {nivel > 0 &&
+                [-frenteZ, frenteZ].map((z) => (
+                  <mesh
+                    key={`travessa-${z}`}
+                    position={[centro, y - 0.12, z]}
+                    castShadow
+                  >
+                    <boxGeometry args={[larguraFaixa, 0.055, 0.055]} />
+                    <meshStandardMaterial
+                      key={chaveMaterial}
+                      color={CINZA_BARRA}
+                      metalness={0.1}
+                      roughness={0.3}
+                      {...materialApagar}
+                    />
+                  </mesh>
+                ))}
+            </group>
+          );
+        });
       })}
 
-      {/* Travessas amarelas superiores */}
-      {[-frenteZ, frenteZ].map((z) => (
-        <mesh
-          key={`${nome}-topo-${z}`}
-          position={[0, altura + 0.055, z]}
-          castShadow
-        >
-          <boxGeometry args={[largura + 0.08, 0.07, 0.07]} />
-          <meshStandardMaterial
-            key={chaveMaterial}
-            color={CINZA_BARRA}
-            metalness={0.1}
-            roughness={0.35}
-            {...materialApagar}
-          />
-        </mesh>
-      ))}
+      {/* Travessas superiores: uma por trecho de colunas de mesma altura */}
+      {faixasDeMesmaAltura(niveis).map((faixa) => {
+        const { centro, largura: larguraFaixa } = medir(faixa);
+        const y = niveis[faixa.de] * ALTURA_NIVEL + 0.055;
+
+        return [-frenteZ, frenteZ].map((z) => (
+          <mesh
+            key={`${nome}-topo-${faixa.de}-${z}`}
+            position={[centro, y, z]}
+            castShadow
+          >
+            <boxGeometry args={[larguraFaixa + 0.08, 0.07, 0.07]} />
+            <meshStandardMaterial
+              key={chaveMaterial}
+              color={CINZA_BARRA}
+              metalness={0.1}
+              roughness={0.35}
+              {...materialApagar}
+            />
+          </mesh>
+        ));
+      })}
+
+      {/* Captador de cliques: um volume invisível que cobre a prateleira
+          inteira e descobre a vaga pelo ponto clicado. Fica mais raso que as
+          caixas, então uma caixa na frente continua recebendo o clique. */}
+      <mesh
+        position={[0, altura / 2, 0]}
+        onPointerOver={(evento) => {
+          evento.stopPropagation();
+          document.body.style.cursor = 'pointer';
+        }}
+        onPointerOut={() => {
+          document.body.style.cursor = 'auto';
+        }}
+        onClick={(evento) => {
+          evento.stopPropagation();
+
+          const local = evento.object.worldToLocal(evento.point.clone());
+          const coluna = Math.floor((local.x + largura / 2) / larguraVaga);
+          const linha = Math.floor((local.y + altura / 2) / ALTURA_NIVEL) + 1;
+
+          if (coluna < 0 || coluna >= colunas) return;
+          if (linha < 1 || linha > niveis[coluna]) return;
+
+          onSelecionarVaga?.(inicioDaPrateleira(config) + coluna, linha);
+        }}
+      >
+        <boxGeometry
+          args={[largura, altura, PROFUNDIDADE_PRATELEIRA * 0.5]}
+        />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      </mesh>
 
       {/* Plaquinha de identificação: usa o mesmo nome cadastrado no Excel */}
       <mesh position={[0, altura + 0.3, 0]} castShadow>
@@ -479,9 +617,12 @@ function CaixasEstoque({
       const enderecoERP = interpretarPosicaoERP(unidade);
       if (!enderecoERP) return;
 
-      // A prateleira do ERP precisa corresponder ao nome cadastrado no Excel.
-      const configPrateleira = prateleiras.find(
-        (item) => item.nome.trim().toUpperCase() === enderecoERP.nomePrateleira,
+      // A prateleira do ERP precisa corresponder ao nome cadastrado no Excel,
+      // e ao trecho que cobre este nível.
+      const configPrateleira = acharPrateleira(
+        prateleiras,
+        enderecoERP.nomePrateleira,
+        enderecoERP.nivel,
       );
       if (!configPrateleira) return;
 
@@ -604,10 +745,12 @@ const itensEmAlerta = itens.filter((it) =>
   );
 }
 
-const ZONA_X_INICIO = 15.5;
-const ZONA_Z_INICIO = -13.5;
-const ZONA_COLUNAS = 5;
-const ZONA_Z_FIM = 13;
+// Área das unidades sem endereço: pátio separado, bem depois da ponta das
+// fileiras (que acabam em X 16,8) e já passando a fileira B (em Z -14,4).
+const ZONA_X_INICIO = 28;
+const ZONA_Z_INICIO = -10;
+const ZONA_COLUNAS = 3;
+const ZONA_Z_FIM = 14;
 const ZONA_PASSO_X = LARGURA_VAGA;
 const ZONA_PASSO_Z = PROFUNDIDADE_CAIXA + 0.4;
 const ZONA_MARGEM = 0.35;
@@ -656,8 +799,10 @@ function CaixasSemPosicao({
         const enderecoERP = interpretarPosicaoERP(unidade);
         if (!enderecoERP) return true;
 
-        const configPrateleira = prateleiras.find(
-          (item) => item.nome.trim().toUpperCase() === enderecoERP.nomePrateleira,
+        const configPrateleira = acharPrateleira(
+          prateleiras,
+          enderecoERP.nomePrateleira,
+          enderecoERP.nivel,
         );
         if (!configPrateleira) return true;
 
@@ -1099,8 +1244,8 @@ function CaixaInterativa({
 }
 
 
-const PISO_LARGURA = 34;
-const PISO_PROFUNDIDADE = 30;
+const PISO_LARGURA = 62;
+const PISO_PROFUNDIDADE = 34;
 const PISO_ESPESSURA = 0.9;
 const PISO_TOPO = -0.08;
 
@@ -1194,6 +1339,8 @@ type CaixaDetalhe = {
   grupos: string[];
   quantidade: number;
   semPosicao: boolean;
+  // Clique numa vaga da prateleira que não tem nenhuma unidade.
+  vazia?: boolean;
 };
 
 type ControlesCamera = {
@@ -1300,6 +1447,108 @@ function CentralizarCena({ painelAberto }: { painelAberto: boolean }) {
   return null;
 }
 
+// As 12 arestas de uma caixa, para desenhar o contorno da vaga escolhida.
+function arestasDaVaga(largura: number, altura: number, profundidade: number) {
+  const x = largura / 2;
+  const y = altura / 2;
+  const z = profundidade / 2;
+
+  const cantos: [number, number, number][] = [
+    [-x, -y, -z], [x, -y, -z], [x, -y, z], [-x, -y, z],
+    [-x, y, -z], [x, y, -z], [x, y, z], [-x, y, z],
+  ];
+
+  const pares = [
+    [0, 1], [1, 2], [2, 3], [3, 0],
+    [4, 5], [5, 6], [6, 7], [7, 4],
+    [0, 4], [1, 5], [2, 6], [3, 7],
+  ];
+
+  const pontos: number[] = [];
+  pares.forEach(([a, b]) => pontos.push(...cantos[a], ...cantos[b]));
+
+  return new Float32Array(pontos);
+}
+
+// Moldura em volta da vaga escolhida, ocupada ou não.
+function VagaSelecionada({
+  prateleiras,
+  endereco,
+}: {
+  prateleiras: PrateleiraConfig[];
+  endereco: string | null;
+}) {
+  const alvo = useMemo(() => {
+    const partes = endereco?.match(/^(.+)-L(\d+)-P(\d+)$/);
+    if (!partes) return null;
+
+    const nivel = Number(partes[2]);
+    const posicao = Number(partes[3]);
+
+    const config = acharPrateleira(
+      prateleiras,
+      partes[1].trim().toUpperCase(),
+      nivel,
+    );
+    if (!config) return null;
+
+    const coordenadas = calcularCoordenadasCaixa(config, nivel, posicao);
+    if (!coordenadas) return null;
+
+    const largura = Math.min(
+      LARGURA_CAIXA,
+      obterLarguraVaga(config) * 0.9,
+    );
+
+    return {
+      coordenadas,
+      largura: largura + 0.22,
+      altura: ALTURA_CAIXA + 0.22,
+      profundidade: PROFUNDIDADE_CAIXA + 0.22,
+    };
+  }, [prateleiras, endereco]);
+
+  const arestas = useMemo(
+    () =>
+      alvo
+        ? arestasDaVaga(alvo.largura, alvo.altura, alvo.profundidade)
+        : null,
+    [alvo],
+  );
+
+  if (!alvo || !arestas) return null;
+
+  return (
+    <group
+      position={[
+        alvo.coordenadas.x,
+        alvo.coordenadas.y,
+        alvo.coordenadas.z,
+      ]}
+      rotation={[0, alvo.coordenadas.rotacaoY, 0]}
+    >
+      <mesh>
+        <boxGeometry
+          args={[alvo.largura, alvo.altura, alvo.profundidade]}
+        />
+        <meshBasicMaterial
+          color="#3874fc"
+          transparent
+          opacity={0.16}
+          depthWrite={false}
+        />
+      </mesh>
+
+      <lineSegments>
+        <bufferGeometry>
+          <bufferAttribute attach="attributes-position" args={[arestas, 3]} />
+        </bufferGeometry>
+        <lineBasicMaterial color="#1f57d6" toneMapped={false} />
+      </lineSegments>
+    </group>
+  );
+}
+
 function Ambiente({
   prateleiras,
   unidades,
@@ -1337,8 +1586,10 @@ function Ambiente({
       const endereco = interpretarPosicaoERP(unidade);
       if (!endereco) return;
 
-      const prateleira = prateleiras.find(
-        (p) => p.nome.trim().toUpperCase() === endereco.nomePrateleira,
+      const prateleira = acharPrateleira(
+        prateleiras,
+        endereco.nomePrateleira,
+        endereco.nivel,
       );
       if (!prateleira) return;
       if (
@@ -1399,13 +1650,27 @@ function Ambiente({
       {/* Prateleiras vindas do Excel */}
       {prateleiras.map((prateleira) => (
         <Prateleira
-          key={`${prateleira.armazem ?? 'todos'}-${prateleira.nome}`}
+          key={`${prateleira.armazem ?? 'todos'}-${prateleira.nome}-${inicioDaPrateleira(prateleira)}`}
           config={prateleira}
           destaque={foco?.nome === prateleira.nome}
           apagada={
             prateleirasComItem !== null &&
             !prateleirasComItem.has(prateleira.nome)
           }
+          onSelecionarVaga={(nivel, posicao) => {
+            const endereco = `${prateleira.nome}-L${nivel}-P${posicao}`;
+
+            onSelecionarCaixa({
+              endereco,
+              partes: endereco.split('-'),
+              itens: [],
+              locais: [],
+              grupos: [],
+              quantidade: 0,
+              semPosicao: false,
+              vazia: true,
+            });
+          }}
         />
       ))}
 
@@ -1429,6 +1694,12 @@ function Ambiente({
         itensAbaixoMinimo={itensAbaixoMinimo}
         enderecoSelecionado={enderecoSelecionado}
         onSelecionarCaixa={onSelecionarCaixa}
+      />
+
+      {/* Moldura da vaga escolhida */}
+      <VagaSelecionada
+        prateleiras={prateleiras}
+        endereco={enderecoSelecionado}
       />
 
       {/* Câmera e controles */}
@@ -1487,18 +1758,6 @@ export default function Galpao3D({
   };
 
   const unidadesERP = unidades as unknown as UnidadeERP[];
-
-  // Abre já num armazém: sem isso a cena mistura as prateleiras de todos.
-  // O ref garante que isso aconteça uma vez só, e não a cada atualização.
-  const armazemEscolhido = useRef(false);
-
-  useEffect(() => {
-    if (armazemEscolhido.current) return;
-    if (armazemAtual || armazens.length === 0) return;
-
-    armazemEscolhido.current = true;
-    onSelecionarArmazem?.(armazens[0].codigo);
-  }, [armazens, armazemAtual, onSelecionarArmazem]);
 
   useEffect(() => {
     let ativo = true;
@@ -1579,8 +1838,10 @@ export default function Galpao3D({
       const enderecoERP = interpretarPosicaoERP(u);
       if (!enderecoERP) return;
 
-      const prateleira = prateleiras.find(
-        (p) => p.nome.trim().toUpperCase() === enderecoERP.nomePrateleira,
+      const prateleira = acharPrateleira(
+        prateleiras,
+        enderecoERP.nomePrateleira,
+        enderecoERP.nivel,
       );
       if (!prateleira) return;
 
@@ -1595,22 +1856,42 @@ export default function Galpao3D({
       }
 
       mapeadas += 1;
+      // A conta é por trecho: duas linhas "B" têm capacidades separadas.
+      const chaveTrecho = `${prateleira.nome}-${inicioDaPrateleira(prateleira)}`;
       const enderecos =
-        enderecosOcupadosPorPrateleira.get(prateleira.nome) ?? new Set<string>();
+        enderecosOcupadosPorPrateleira.get(chaveTrecho) ?? new Set<string>();
       enderecos.add(`${enderecoERP.nivel}-P${enderecoERP.posicao}`);
-      enderecosOcupadosPorPrateleira.set(prateleira.nome, enderecos);
+      enderecosOcupadosPorPrateleira.set(chaveTrecho, enderecos);
+    });
+
+    // Nomes cadastrados em mais de um trecho: só eles mostram a faixa
+    // de níveis no rótulo, para não poluir os demais.
+    const vistos = new Set<string>();
+    const nomesPartidos = new Set<string>();
+    prateleiras.forEach((p) => {
+      if (vistos.has(p.nome)) nomesPartidos.add(p.nome);
+      vistos.add(p.nome);
     });
 
     const ocupacaoPorPrateleira = prateleiras.map((prateleira) => {
-      const capacidade =
-        Math.max(0, prateleira.qtdNiveis) *
-        Math.max(0, prateleira.posicoesPorNivel);
+      // Com alturas diferentes por coluna, a capacidade é a soma delas.
+      const capacidade = niveisPorColunaDe(prateleira).reduce(
+        (total, n) => total + n,
+        0,
+      );
+      const inicio = inicioDaPrateleira(prateleira);
       const ocupadas =
-        enderecosOcupadosPorPrateleira.get(prateleira.nome)?.size ?? 0;
+        enderecosOcupadosPorPrateleira.get(
+          `${prateleira.nome}-${inicio}`,
+        )?.size ?? 0;
       const livres = Math.max(0, capacidade - ocupadas);
 
       return {
         nome: prateleira.nome,
+        inicio,
+        rotulo: nomesPartidos.has(prateleira.nome)
+          ? `${prateleira.nome} (${inicio}-${fimDaPrateleira(prateleira)})`
+          : prateleira.nome,
         armazem: prateleira.armazem ?? null,
         capacidade,
         ocupadas,
@@ -1727,8 +2008,10 @@ export default function Galpao3D({
     const no3d = encontradas.filter((u) => {
       const endereco = interpretarPosicaoERP(u);
       if (!endereco) return false;
-      const prateleira = prateleiras.find(
-        (p) => p.nome.trim().toUpperCase() === endereco.nomePrateleira,
+      const prateleira = acharPrateleira(
+        prateleiras,
+        endereco.nomePrateleira,
+        endereco.nivel,
       );
       return (
         !!prateleira &&
@@ -2120,13 +2403,13 @@ export default function Galpao3D({
               <div className={estilos.prateleiras}>
                 {indicadores.ocupacaoPorPrateleira.map((prateleira) => (
                   <button
-                    key={`${prateleira.armazem ?? 'todos'}-${prateleira.nome}`}
+                    key={`${prateleira.armazem ?? 'todos'}-${prateleira.nome}-${prateleira.inicio}`}
                     type="button"
                     onClick={() => focarPrateleira(prateleira.nome)}
                     title="Ver esta prateleira no 3D"
                     aria-pressed={foco?.nome === prateleira.nome}
                   >
-                    <span>{prateleira.nome}</span>
+                    <span>{prateleira.rotulo}</span>
                     <i>
                       <i
                         data-tom={
@@ -2182,6 +2465,7 @@ export default function Galpao3D({
               <span>Unidades de gestão</span>
               <strong>{numero(caixaSelecionada.quantidade)}</strong>
               {caixaSelecionada.semPosicao && <span>caixa sem posição no ERP</span>}
+              {caixaSelecionada.vazia && <span>posição livre</span>}
             </div>
 
             <h3>Código do item</h3>
