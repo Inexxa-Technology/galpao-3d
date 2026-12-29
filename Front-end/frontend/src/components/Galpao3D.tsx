@@ -1291,7 +1291,142 @@ function criarSombraPiso() {
   return new CanvasTexture(tela);
 }
 
-function Galpao() {
+const GRADE_ALTURA = 3.2;
+const GRADE_MARGEM = 0.6;    // recuo da borda do piso
+const GRADE_MALHA = 0.4;     // espaçamento dos fios
+const GRADE_VAO = 4.0;       // distância entre postes
+const GRADE_X_MIN = -20;     // lado esquerdo recuado: a prateleira I fica fora
+
+// Retângulo da grade. Só o lado esquerdo é recuado; os outros três
+// acompanham a borda do piso.
+function limitesDaGrade() {
+  const z = PISO_PROFUNDIDADE / 2 - GRADE_MARGEM;
+  return {
+    xMin: GRADE_X_MIN,
+    xMax: PISO_LARGURA / 2 - GRADE_MARGEM,
+    zMin: -z,
+    zMax: z,
+  };
+}
+
+// Percorre os quatro lados da grade, no sentido do perímetro.
+function ladosDaGrade(): [number, number, number, number][] {
+  const { xMin, xMax, zMin, zMax } = limitesDaGrade();
+  return [
+    [xMin, zMin, xMax, zMin],
+    [xMax, zMin, xMax, zMax],
+    [xMax, zMax, xMin, zMax],
+    [xMin, zMax, xMin, zMin],
+  ];
+}
+
+// Fios da tela: verticais a cada GRADE_MALHA e horizontais na mesma malha.
+function criarMalhaGrade() {
+  const base = PISO_TOPO;
+  const topo = base + GRADE_ALTURA;
+  const pontos: number[] = [];
+
+  ladosDaGrade().forEach(([x1, z1, x2, z2]) => {
+    const comprimento = Math.hypot(x2 - x1, z2 - z1);
+    const dx = (x2 - x1) / comprimento;
+    const dz = (z2 - z1) / comprimento;
+
+    for (let d = 0; d <= comprimento + 1e-6; d += GRADE_MALHA) {
+      const p = Math.min(d, comprimento);
+      const px = x1 + dx * p;
+      const pz = z1 + dz * p;
+      pontos.push(px, base, pz, px, topo, pz);
+    }
+    for (let y = base; y <= topo + 1e-6; y += GRADE_MALHA) {
+      pontos.push(x1, y, z1, x2, y, z2);
+    }
+  });
+
+  return new Float32Array(pontos);
+}
+
+// Postes de canto a canto, espaçados por GRADE_VAO.
+function criarPostesGrade() {
+  const lista: [number, number][] = [];
+
+  ladosDaGrade().forEach(([x1, z1, x2, z2]) => {
+    const comprimento = Math.hypot(x2 - x1, z2 - z1);
+    const quantidade = Math.max(1, Math.round(comprimento / GRADE_VAO));
+    for (let i = 0; i < quantidade; i += 1) {
+      const t = i / quantidade;
+      lista.push([x1 + (x2 - x1) * t, z1 + (z2 - z1) * t]);
+    }
+  });
+
+  return lista;
+}
+
+// Grade de tela no perímetro do galpão.
+function Grade() {
+  const malha = useMemo(criarMalhaGrade, []);
+  const postes = useMemo(criarPostesGrade, []);
+
+  const { xMin, xMax, zMin, zMax } = limitesDaGrade();
+  const base = PISO_TOPO;
+  const topo = base + GRADE_ALTURA;
+
+  // Travessa de baixo e de cima, uma por lado.
+  const travessas = useMemo(() => {
+    const lista: {
+      posicao: [number, number, number];
+      medidas: [number, number, number];
+    }[] = [];
+
+    const meioX = (xMin + xMax) / 2;
+    const vaoX = xMax - xMin;
+    const vaoZ = zMax - zMin;
+
+    [base + 0.07, topo].forEach((y) => {
+      lista.push({ posicao: [meioX, y, zMin], medidas: [vaoX + 0.1, 0.08, 0.08] });
+      lista.push({ posicao: [meioX, y, zMax], medidas: [vaoX + 0.1, 0.08, 0.08] });
+      lista.push({ posicao: [xMin, y, 0], medidas: [0.08, 0.08, vaoZ] });
+      lista.push({ posicao: [xMax, y, 0], medidas: [0.08, 0.08, vaoZ] });
+    });
+
+    return lista;
+  }, [xMin, xMax, zMin, zMax, base, topo]);
+
+  return (
+    <group>
+      <lineSegments>
+        <bufferGeometry>
+          <bufferAttribute attach="attributes-position" args={[malha, 3]} />
+        </bufferGeometry>
+        <lineBasicMaterial
+          color="#93a0b6"
+          transparent
+          opacity={0.5}
+          toneMapped={false}
+        />
+      </lineSegments>
+
+      {travessas.map((travessa, indice) => (
+        <mesh key={`travessa-grade-${indice}`} position={travessa.posicao}>
+          <boxGeometry args={travessa.medidas} />
+          <meshStandardMaterial color="#8a95a9" roughness={0.6} metalness={0.3} />
+        </mesh>
+      ))}
+
+      {postes.map(([px, pz], indice) => (
+        <mesh
+          key={`poste-grade-${indice}`}
+          position={[px, base + GRADE_ALTURA / 2, pz]}
+          castShadow
+        >
+          <boxGeometry args={[0.13, GRADE_ALTURA, 0.13]} />
+          <meshStandardMaterial color="#7b8699" roughness={0.55} metalness={0.35} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function Galpao({ comGrade = false }: { comGrade?: boolean }) {
   const forma = useMemo(criarFormaPiso, []);
   const linhas = useMemo(criarLinhasPiso, []);
   const sombra = useMemo(criarSombraPiso, []);
@@ -1322,6 +1457,8 @@ function Galpao() {
         </bufferGeometry>
         <lineBasicMaterial color="#bfc6d2" toneMapped={false} />
       </lineSegments>
+
+      {comGrade && <Grade />}
     </group>
   );
 }
@@ -1558,6 +1695,7 @@ function Ambiente({
   girando,
   foco,
   enderecoSelecionado,
+  armazem = null,
   onSelecionarCaixa,
 }: {
   prateleiras: PrateleiraConfig[];
@@ -1568,6 +1706,7 @@ function Ambiente({
   girando: boolean;
   foco: FocoPrateleira;
   enderecoSelecionado: string | null;
+  armazem?: string | null;
   onSelecionarCaixa: (detalhe: CaixaDetalhe) => void;
 }) {
   // Nomes das prateleiras que contêm o item/grupo pesquisado.
@@ -1645,7 +1784,7 @@ function Ambiente({
         color="#3b82f6"
       />
 
-      <Galpao />
+      <Galpao comGrade={String(armazem ?? '').trim().toUpperCase() === 'ALMOX'} />
 
       {/* Prateleiras vindas do Excel */}
       {prateleiras.map((prateleira) => (
@@ -2102,6 +2241,7 @@ export default function Galpao3D({
             girando={girando}
             foco={foco}
             enderecoSelecionado={caixaSelecionada?.endereco ?? null}
+            armazem={armazemAtual}
             onSelecionarCaixa={setCaixaSelecionada}
           />
         </Canvas>
@@ -2468,34 +2608,49 @@ export default function Galpao3D({
               {caixaSelecionada.vazia && <span>posição livre</span>}
             </div>
 
-            <h3>Código do item</h3>
-            <p>
-              {caixaSelecionada.itens.length
-                ? caixaSelecionada.itens.join(' · ')
-                : 'Não informado'}
-            </p>
-
-            {/* Grupo(s) de item (citg) com a cor correspondente */}
-            <h3>Grupo de item</h3>
-            {caixaSelecionada.grupos.length ? (
-              <div className={estilos.chips}>
-                {caixaSelecionada.grupos.map((grupo) => (
-                  <span key={grupo}>
-                    <i style={{ backgroundColor: corDoGrupo(grupo) }} />
-                    {grupo}
-                  </span>
-                ))}
-              </div>
+            {/* Vaga livre: item, grupo e local vêm da unidade de gestão, e aqui
+                não há nenhuma. Dizer "não informado" soaria como cadastro
+                faltando, quando o endereço existe e só está vazio. */}
+            {caixaSelecionada.vazia ? (
+              <>
+                <h3>Situação</h3>
+                <p>
+                  Endereço cadastrado e sem nenhuma unidade de gestão no
+                  momento.
+                </p>
+              </>
             ) : (
-              <p>Não informado</p>
-            )}
+              <>
+                <h3>Código do item</h3>
+                <p>
+                  {caixaSelecionada.itens.length
+                    ? caixaSelecionada.itens.join(' · ')
+                    : 'Não informado'}
+                </p>
 
-            <h3>Local (ERP)</h3>
-            <p>
-              {caixaSelecionada.locais.length
-                ? caixaSelecionada.locais.join(' · ')
-                : 'Local não informado'}
-            </p>
+                {/* Grupo(s) de item (citg) com a cor correspondente */}
+                <h3>Grupo de item</h3>
+                {caixaSelecionada.grupos.length ? (
+                  <div className={estilos.chips}>
+                    {caixaSelecionada.grupos.map((grupo) => (
+                      <span key={grupo}>
+                        <i style={{ backgroundColor: corDoGrupo(grupo) }} />
+                        {grupo}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p>Não informado</p>
+                )}
+
+                <h3>Local (ERP)</h3>
+                <p>
+                  {caixaSelecionada.locais.length
+                    ? caixaSelecionada.locais.join(' · ')
+                    : 'Local não informado'}
+                </p>
+              </>
+            )}
           </aside>
         )}
 
