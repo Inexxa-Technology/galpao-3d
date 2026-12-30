@@ -1296,6 +1296,19 @@ const GRADE_MARGEM = 0.6;    // recuo da borda do piso
 const GRADE_MALHA = 0.4;     // espaçamento dos fios
 const GRADE_VAO = 4.0;       // distância entre postes
 const GRADE_X_MIN = -20;     // lado esquerdo recuado: a prateleira I fica fora
+const GRADE_PORTA_X = -16;        // centro da porta, na parede da frente
+const GRADE_PORTA_LARGURA = 2.6;
+const GRADE_PORTA_ALTURA = 2.4;
+const GRADE_PORTA_ABERTURA = 0.6; // radianos; a folha abre para dentro
+
+// Limites do vão da porta ao longo de X, na parede da frente (zMin).
+function vaoDaPorta() {
+  return {
+    x1: GRADE_PORTA_X - GRADE_PORTA_LARGURA / 2,
+    x2: GRADE_PORTA_X + GRADE_PORTA_LARGURA / 2,
+    altura: PISO_TOPO + GRADE_PORTA_ALTURA,
+  };
+}
 
 // Retângulo da grade. Só o lado esquerdo é recuado; os outros três
 // acompanham a borda do piso.
@@ -1324,25 +1337,101 @@ function ladosDaGrade(): [number, number, number, number][] {
 function criarMalhaGrade() {
   const base = PISO_TOPO;
   const topo = base + GRADE_ALTURA;
+  const { zMin } = limitesDaGrade();
+  const porta = vaoDaPorta();
   const pontos: number[] = [];
 
   ladosDaGrade().forEach(([x1, z1, x2, z2]) => {
+    const ladoDaPorta = z1 === zMin && z2 === zMin;
     const comprimento = Math.hypot(x2 - x1, z2 - z1);
     const dx = (x2 - x1) / comprimento;
     const dz = (z2 - z1) / comprimento;
 
+    // Fios verticais. Dentro do vão eles só começam na altura da porta.
     for (let d = 0; d <= comprimento + 1e-6; d += GRADE_MALHA) {
       const p = Math.min(d, comprimento);
       const px = x1 + dx * p;
       const pz = z1 + dz * p;
-      pontos.push(px, base, pz, px, topo, pz);
+      const noVao = ladoDaPorta && px > porta.x1 && px < porta.x2;
+      pontos.push(px, noVao ? porta.altura : base, pz, px, topo, pz);
     }
+
+    // Fios horizontais. Abaixo da porta o fio é cortado em dois trechos.
     for (let y = base; y <= topo + 1e-6; y += GRADE_MALHA) {
-      pontos.push(x1, y, z1, x2, y, z2);
+      if (!ladoDaPorta || y >= porta.altura - 1e-6) {
+        pontos.push(x1, y, z1, x2, y, z2);
+        continue;
+      }
+      const xIni = Math.min(x1, x2);
+      const xFim = Math.max(x1, x2);
+      pontos.push(xIni, y, z1, porta.x1, y, z1);
+      pontos.push(porta.x2, y, z1, xFim, y, z1);
     }
   });
 
   return new Float32Array(pontos);
+}
+
+// Tela da folha, em coordenadas locais da porta.
+function criarMalhaPorta() {
+  const pontos: number[] = [];
+
+  for (let x = 0; x <= GRADE_PORTA_LARGURA + 1e-6; x += GRADE_MALHA) {
+    const p = Math.min(x, GRADE_PORTA_LARGURA);
+    pontos.push(p, 0, 0, p, GRADE_PORTA_ALTURA, 0);
+  }
+  for (let y = 0; y <= GRADE_PORTA_ALTURA + 1e-6; y += GRADE_MALHA) {
+    pontos.push(0, y, 0, GRADE_PORTA_LARGURA, y, 0);
+  }
+
+  return new Float32Array(pontos);
+}
+
+// Folha da porta, com dobradiça na ponta de menor X.
+function PortaGrade() {
+  const malha = useMemo(criarMalhaPorta, []);
+  const { zMin } = limitesDaGrade();
+  const porta = vaoDaPorta();
+  const L = GRADE_PORTA_LARGURA;
+  const A = GRADE_PORTA_ALTURA;
+
+  return (
+    <group
+      position={[porta.x1, PISO_TOPO, zMin]}
+      rotation={[0, -GRADE_PORTA_ABERTURA, 0]}
+    >
+      <lineSegments>
+        <bufferGeometry>
+          <bufferAttribute attach="attributes-position" args={[malha, 3]} />
+        </bufferGeometry>
+        <lineBasicMaterial
+          color="#93a0b6"
+          transparent
+          opacity={0.6}
+          toneMapped={false}
+        />
+      </lineSegments>
+
+      {([
+        { posicao: [0, A / 2, 0], medidas: [0.07, A, 0.07] },
+        { posicao: [L, A / 2, 0], medidas: [0.07, A, 0.07] },
+        { posicao: [L / 2, 0.05, 0], medidas: [L, 0.07, 0.07] },
+        { posicao: [L / 2, A - 0.04, 0], medidas: [L, 0.07, 0.07] },
+      ] as { posicao: [number, number, number]; medidas: [number, number, number] }[])
+        .map((barra, indice) => (
+          <mesh key={`barra-porta-${indice}`} position={barra.posicao}>
+            <boxGeometry args={barra.medidas} />
+            <meshStandardMaterial color="#6f7a8e" roughness={0.5} metalness={0.4} />
+          </mesh>
+        ))}
+
+      {/* Maçaneta */}
+      <mesh position={[L - 0.18, 1.05, 0.07]}>
+        <boxGeometry args={[0.05, 0.05, 0.16]} />
+        <meshStandardMaterial color="#5c6676" roughness={0.4} metalness={0.5} />
+      </mesh>
+    </group>
+  );
 }
 
 // Postes de canto a canto, espaçados por GRADE_VAO.
@@ -1381,11 +1470,32 @@ function Grade() {
     const vaoX = xMax - xMin;
     const vaoZ = zMax - zMin;
 
+    const porta = vaoDaPorta();
+
     [base + 0.07, topo].forEach((y) => {
-      lista.push({ posicao: [meioX, y, zMin], medidas: [vaoX + 0.1, 0.08, 0.08] });
       lista.push({ posicao: [meioX, y, zMax], medidas: [vaoX + 0.1, 0.08, 0.08] });
       lista.push({ posicao: [xMin, y, 0], medidas: [0.08, 0.08, vaoZ] });
       lista.push({ posicao: [xMax, y, 0], medidas: [0.08, 0.08, vaoZ] });
+
+      if (y >= porta.altura) {
+        lista.push({ posicao: [meioX, y, zMin], medidas: [vaoX + 0.1, 0.08, 0.08] });
+        return;
+      }
+      // A travessa de baixo para no batente e recomeça do outro lado.
+      lista.push({
+        posicao: [(xMin + porta.x1) / 2, y, zMin],
+        medidas: [porta.x1 - xMin, 0.08, 0.08],
+      });
+      lista.push({
+        posicao: [(porta.x2 + xMax) / 2, y, zMin],
+        medidas: [xMax - porta.x2, 0.08, 0.08],
+      });
+    });
+
+    // Verga sobre a porta.
+    lista.push({
+      posicao: [GRADE_PORTA_X, porta.altura, zMin],
+      medidas: [GRADE_PORTA_LARGURA, 0.09, 0.09],
     });
 
     return lista;
@@ -1422,6 +1532,20 @@ function Grade() {
           <meshStandardMaterial color="#7b8699" roughness={0.55} metalness={0.35} />
         </mesh>
       ))}
+
+      {/* Batentes da porta */}
+      {[vaoDaPorta().x1, vaoDaPorta().x2].map((px, indice) => (
+        <mesh
+          key={`batente-${indice}`}
+          position={[px, base + GRADE_ALTURA / 2, zMin]}
+          castShadow
+        >
+          <boxGeometry args={[0.16, GRADE_ALTURA, 0.16]} />
+          <meshStandardMaterial color="#6f7a8e" roughness={0.5} metalness={0.4} />
+        </mesh>
+      ))}
+
+      <PortaGrade />
     </group>
   );
 }
