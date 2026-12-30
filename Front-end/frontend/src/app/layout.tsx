@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Galpão 3d",
+  title: "Galpão 3D",
   description: "Visualização 3D do estoque — Inexxa EcoSystem",
 };
 
