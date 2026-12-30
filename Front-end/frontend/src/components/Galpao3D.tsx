@@ -55,8 +55,8 @@ type UnidadeERP = Omit<Unidade, 'posicao'> & {
   posicao?: string | number | null;
 };
 
-// Por qual campo a busca do cabeçalho filtra: código do item ou grupo (citg).
-type ModoBusca = 'item' | 'grupo';
+// Por qual campo a busca do cabeçalho filtra: código do item ou grupo (ctyp).
+type ModoBusca = 'item' | 'tipo';
 
 // Barras da prateleira em cinza; tampos, onde ficam as caixas, em azul.
 const CINZA_BARRA = '#b4bcc9';
@@ -77,21 +77,21 @@ const FOLGA_CAIXA = 0.005;
 const OPACIDADE_APAGADA = 0.1;
 
 /* =====================================================
-   CORES POR GRUPO DE ITEM (citg)
-   Cada grupo de item ganha uma cor fixa, para bater o olho
+   CORES POR TIPO DE ITEM (ctyp)
+   Cada tipo de item ganha uma cor fixa, para bater o olho
    e ver onde cada grupo está no galpão.
 ===================================================== */
 
-// Cor padrão da caixa quando o grupo de item (citg) não está informado.
+// Cor padrão da caixa quando o tipo de item (ctyp) não está informado.
 const COR_CAIXA_PADRAO = '#C9A36B';
 // Cor usada quando uma mesma posição guarda itens de grupos diferentes.
-const COR_GRUPO_MISTO = '#9aa0a6';
+const COR_TIPO_MISTO = '#9aa0a6';
 // Cor de alerta (terracota) para caixas de itens abaixo do estoque mínimo.
 const COR_ALERTA = '#c8401f';
 
 // Paleta dos grupos: 36 tons pastel escolhidos para ficarem o mais diferentes possível
 // entre si. Vermelho e laranja fortes ficam só para a busca e o alerta.
-const PALETA_GRUPOS = [
+const PALETA_TIPOS = [
   '#e8a9b4', '#9ad0cd', '#edce79', '#cd954f',
   '#7cb270', '#b0a5f2', '#acf6bb', '#30b6bc',
   '#f1bafe', '#7ef8fe', '#cf86b7', '#6bbaf0',
@@ -103,22 +103,22 @@ const PALETA_GRUPOS = [
   '#c6a9a4', '#b6ddbd', '#ccae59', '#97c6f6',
 ];
 
-// Normaliza o código do grupo (citg) para uma chave estável.
-function normalizarGrupo(valor: unknown) {
+// Normaliza o código do grupo (ctyp) para uma chave estável.
+function normalizarTipo(valor: unknown) {
   return String(valor ?? '').trim().toUpperCase();
 }
 
 // Cores já entregues: cada grupo guarda a sua e nenhuma se repete.
-const corPorGrupo = new Map<string, string>();
+const corPorTipo = new Map<string, string>();
 
 // Dá uma cor a cada código de grupo. O hash do código indica a cor preferida;
 // se ela já for de outro grupo, usa a próxima livre. Só há repetição se houver
 // mais grupos do que cores na paleta.
-function corDoGrupo(codigo: string) {
-  const chave = normalizarGrupo(codigo);
+function corDoTipo(codigo: string) {
+  const chave = normalizarTipo(codigo);
   if (!chave) return COR_CAIXA_PADRAO;
 
-  const existente = corPorGrupo.get(chave);
+  const existente = corPorTipo.get(chave);
   if (existente) return existente;
 
   let hash = 0;
@@ -126,17 +126,17 @@ function corDoGrupo(codigo: string) {
     hash = (hash * 31 + chave.charCodeAt(i)) >>> 0;
   }
 
-  const emUso = new Set(corPorGrupo.values());
-  let cor = PALETA_GRUPOS[hash % PALETA_GRUPOS.length];
-  for (let i = 0; i < PALETA_GRUPOS.length; i += 1) {
-    const candidata = PALETA_GRUPOS[(hash + i) % PALETA_GRUPOS.length];
+  const emUso = new Set(corPorTipo.values());
+  let cor = PALETA_TIPOS[hash % PALETA_TIPOS.length];
+  for (let i = 0; i < PALETA_TIPOS.length; i += 1) {
+    const candidata = PALETA_TIPOS[(hash + i) % PALETA_TIPOS.length];
     if (!emUso.has(candidata)) {
       cor = candidata;
       break;
     }
   }
 
-  corPorGrupo.set(chave, cor);
+  corPorTipo.set(chave, cor);
   return cor;
 }
 
@@ -157,8 +157,8 @@ function escurecer(hex: string, fator: number) {
 // nenhum grupo → cor padrão; um grupo → a cor dele; vários → "misto" (cinza).
 function corDaPosicao(grupos: string[]) {
   if (grupos.length === 0) return COR_CAIXA_PADRAO;
-  if (grupos.length === 1) return corDoGrupo(grupos[0]);
-  return COR_GRUPO_MISTO;
+  if (grupos.length === 1) return corDoTipo(grupos[0]);
+  return COR_TIPO_MISTO;
 }
 
 
@@ -665,9 +665,9 @@ function CaixasEstoque({
       const local = String(unidade.localizacao ?? '').trim();
       if (local) grupo.locais.add(local);
 
-      // Grupo de item (citg): define a cor da caixa.
-      const codigoGrupo = normalizarGrupo(unidade.grupoItem);
-      if (codigoGrupo) grupo.grupos.add(codigoGrupo);
+      // Tipo de item (ctyp): define a cor da caixa.
+      const codigoTipo = normalizarTipo(unidade.tipoItem);
+      if (codigoTipo) grupo.grupos.add(codigoTipo);
     });
 
     return Array.from(caixasPorEndereco.values()).map((grupo) => {
@@ -681,7 +681,7 @@ function CaixasEstoque({
         itens: Array.from(grupo.itens),
         locais: Array.from(grupo.locais),
         grupos,
-        corGrupo: corDaPosicao(grupos),
+        corTipo: corDaPosicao(grupos),
       };
     });
   }, [unidades, prateleiras]);
@@ -689,14 +689,14 @@ function CaixasEstoque({
   return (
     <group>
       {caixas.map((caixa) => {
-        const { endereco, coordenadas, larguraCaixa, quantidade, itens, locais, grupos, corGrupo } = caixa;
+        const { endereco, coordenadas, larguraCaixa, quantidade, itens, locais, grupos, corTipo } = caixa;
 
         const termoBusca = normalizarBusca(codigoBusca);
         // Com busca ativa, só as caixas que batem com o termo ficam em vermelho.
-        // No modo "grupo" compara com o grupo (citg); senão, com o item.
+        // No modo "grupo" compara com o grupo (ctyp); senão, com o item.
         const destacada =
           termoBusca !== '' &&
-          (modoBusca === 'grupo'
+          (modoBusca === 'tipo'
             ? grupos.some((g) => normalizarBusca(g).includes(termoBusca))
             : itens.some((item) => normalizarBusca(item).includes(termoBusca)));
         // As demais caixas (busca ativa e sem o termo) ficam translúcidas.
@@ -728,7 +728,7 @@ const itensEmAlerta = itens.filter((it) =>
             endereco={endereco}
             locais={locais}
             grupos={grupos}
-            corGrupo={corGrupo}
+            corTipo={corTipo}
             larguraCaixa={larguraCaixa}
             destacada={destacada}
             apagada={apagada}
@@ -816,7 +816,7 @@ function CaixasSemPosicao({
         huid,
         item: String(unidade.item ?? '').trim() || 'SEM ITEM',
         local: String(unidade.localizacao ?? '').trim(),
-        grupo: normalizarGrupo(unidade.grupoItem),
+        grupo: normalizarTipo(unidade.tipoItem),
       }))
       .sort(
         (a, b) =>
@@ -827,10 +827,10 @@ function CaixasSemPosicao({
 
   const termoBusca = normalizarBusca(codigoBusca);
 
-  // Em modo "grupo" a busca casa com o grupo (citg); senão, com o item.
+  // Em modo "grupo" a busca casa com o grupo (ctyp); senão, com o item.
   const combinaUnidade = (u: { item: string; grupo: string }) =>
     termoBusca !== '' &&
-    normalizarBusca(modoBusca === 'grupo' ? u.grupo : u.item).includes(termoBusca);
+    normalizarBusca(modoBusca === 'tipo' ? u.grupo : u.item).includes(termoBusca);
 
   // Só as primeiras LIMITE_SEM_POSICAO viram caixa no 3D.
   // Com busca ativa, as que batem com o termo entram primeiro,
@@ -961,7 +961,7 @@ function CaixasSemPosicao({
             // O chip laranja do cartão mostra o item e o local (loca).
             locais={locais}
             grupos={grupos}
-            corGrupo={corDaPosicao(grupos)}
+            corTipo={corDaPosicao(grupos)}
             destacada={combinaUnidade(unidade)}
             apagada={termoBusca !== '' && !combinaUnidade(unidade)}
             alerta={itensAbaixoMinimo.has(unidade.item.trim().toUpperCase())}
@@ -990,7 +990,7 @@ function CaixaInterativa({
   rotulo,
   locais,
   grupos = [],
-  corGrupo = COR_CAIXA_PADRAO,
+  corTipo = COR_CAIXA_PADRAO,
   larguraCaixa = LARGURA_CAIXA,
   destacada,
   apagada = false,
@@ -1005,10 +1005,10 @@ function CaixaInterativa({
   endereco: string;
   rotulo?: string[];
   locais: string[];
-  // Grupos de item (citg) presentes nesta posição.
+  // Tipos de item (ctyp) presentes nesta posição.
   grupos?: string[];
-  // Cor da caixa conforme o grupo de item.
-  corGrupo?: string;
+  // Cor da caixa conforme o tipo de item.
+  corTipo?: string;
   larguraCaixa?: number;
   destacada: boolean;
   // Com busca ativa, as caixas que não são o item procurado ficam translúcidas.
@@ -1042,26 +1042,26 @@ function CaixaInterativa({
   const chaveMaterial = apagada ? 'apagada' : 'solida';
 
   // Cor final da caixa: vermelho se destacada pela busca; teal se selecionada;
-  // âmbar se em alerta (item abaixo do mínimo); senão a cor do grupo (citg).
+  // âmbar se em alerta (item abaixo do mínimo); senão a cor do grupo (ctyp).
   const corCaixa = destacada
     ? '#e11d1d'
     : selecionada
       ? '#3874fc'
       : alertaAtivo
         ? COR_ALERTA
-        : corGrupo;
+        : corTipo;
   const corEmissao = destacada
     ? '#ff2a2a'
     : selecionada
       ? '#3874fc'
       : alertaAtivo
         ? '#d9531e'
-        : corGrupo;
+        : corTipo;
   const corFita = destacada
     ? '#8f1111'
     : alertaAtivo
       ? '#8a3400'
-      : escurecer(corGrupo, 0.28);
+      : escurecer(corTipo, 0.28);
 
   // Animação: a caixa sobe/cresce no hover, e as caixas em alerta pulsam em âmbar.
   useFrame((state, delta) => {
@@ -1181,7 +1181,7 @@ function CaixaInterativa({
                   ? 'linear-gradient(90deg, #e11d1d, #ff6b6b)'
                   : alerta
                     ? 'linear-gradient(90deg, #ff6a00, #ff9d3c)'
-                    : `linear-gradient(90deg, ${corGrupo}, ${escurecer(corGrupo, 0.25)})`,
+                    : `linear-gradient(90deg, ${corTipo}, ${escurecer(corTipo, 0.25)})`,
               }}
             />
 
@@ -1208,12 +1208,12 @@ function CaixaInterativa({
               </div>
             )}
 
-            {/* Grupo de item (citg): cor + código */}
+            {/* Tipo de item (ctyp): cor + código */}
             {grupos.length > 0 && (
               <div className={estilos.cartaoLinha}>
-                <span>Grupo</span>
+                <span>Tipo</span>
                 <b>
-                  <i style={{ background: corGrupo }} />
+                  <i style={{ background: corTipo }} />
                   {grupos.length === 1 ? grupos[0] : `${grupos.length} grupos (misto)`}
                 </b>
               </div>
@@ -1843,7 +1843,7 @@ function Ambiente({
 
     const nomes = new Set<string>();
     unidades.forEach((unidade) => {
-      const campo = modoBusca === 'grupo' ? unidade.grupoItem : unidade.item;
+      const campo = modoBusca === 'tipo' ? unidade.tipoItem : unidade.item;
       if (!normalizarBusca(campo).includes(termo)) return;
 
       const endereco = interpretarPosicaoERP(unidade);
@@ -1995,7 +1995,7 @@ export default function Galpao3D({
     PrateleiraConfig[]
   >([]);
   const [codigoBusca, setCodigoBusca] = useState('');
-  // Por qual campo a busca filtra: item (padrão) ou grupo de item (citg).
+  // Por qual campo a busca filtra: item (padrão) ou tipo de item (ctyp).
   const [modoBusca, setModoBusca] = useState<ModoBusca>('item');
   // Rotação automática da câmera: liga/desliga pelo botão do cabeçalho.
   const [girando, setGirando] = useState(true);
@@ -2196,8 +2196,8 @@ export default function Galpao3D({
     };
   }, [unidadesERP, prateleiras]);
 
-  // Grupos de item (citg) presentes, com contagem e cor — alimenta a legenda.
-  const gruposItem = useMemo(() => {
+  // Tipos de item (ctyp) presentes, com contagem e cor — alimenta a legenda.
+  const tiposItem = useMemo(() => {
     const unidadesUnicas = new Map<string, UnidadeERP>();
     unidadesERP.forEach((u) => {
       if (u.unidadeGestao) {
@@ -2207,21 +2207,21 @@ export default function Galpao3D({
 
     const contagem = new Map<string, number>();
     unidadesUnicas.forEach((u) => {
-      const codigo = normalizarGrupo(u.grupoItem) || 'SEM GRUPO';
+      const codigo = normalizarTipo(u.tipoItem) || 'SEM TIPO';
       contagem.set(codigo, (contagem.get(codigo) ?? 0) + 1);
     });
 
     // Entrega as cores em ordem alfabética, para não depender da ordem dos dados.
     Array.from(contagem.keys())
-      .filter((codigo) => codigo !== 'SEM GRUPO')
+      .filter((codigo) => codigo !== 'SEM TIPO')
       .sort()
-      .forEach(corDoGrupo);
+      .forEach(corDoTipo);
 
     return Array.from(contagem.entries())
       .map(([codigo, total]) => ({
         codigo,
         total,
-        cor: codigo === 'SEM GRUPO' ? COR_CAIXA_PADRAO : corDoGrupo(codigo),
+        cor: codigo === 'SEM TIPO' ? COR_CAIXA_PADRAO : corDoTipo(codigo),
       }))
       .sort(
         (a, b) => b.total - a.total || a.codigo.localeCompare(b.codigo),
@@ -2262,7 +2262,7 @@ export default function Galpao3D({
     if (!termo) return null;
 
     const campoBusca = (u: UnidadeERP) =>
-      modoBusca === 'grupo' ? u.grupoItem : u.item;
+      modoBusca === 'tipo' ? u.tipoItem : u.item;
 
     const encontradas = unidadesERP.filter((u) =>
       normalizarBusca(campoBusca(u)).includes(termo),
@@ -2383,16 +2383,16 @@ export default function Galpao3D({
           <div>{navegacao}</div>
 
           <div className={estilos.busca} role="search">
-            {/* Alternador entre filtrar por item ou por grupo de item (citg) */}
+            {/* Alternador entre filtrar por item ou por tipo de item (ctyp) */}
             <div className={estilos.segmentos}>
-              {(['item', 'grupo'] as ModoBusca[]).map((modo) => (
+              {(['item', 'tipo'] as ModoBusca[]).map((modo) => (
                 <button
                   key={modo}
                   type="button"
                   onClick={() => setModoBusca(modo)}
                   aria-pressed={modoBusca === modo}
                 >
-                  {modo === 'item' ? 'Item' : 'Grupo'}
+                  {modo === 'item' ? 'Item' : 'Tipo'}
                 </button>
               ))}
             </div>
@@ -2401,13 +2401,13 @@ export default function Galpao3D({
               value={codigoBusca}
               onChange={(event) => setCodigoBusca(event.target.value)}
               placeholder={
-                modoBusca === 'grupo'
-                  ? 'Pesquisar grupo de item...'
+                modoBusca === 'tipo'
+                  ? 'Pesquisar tipo de item...'
                   : 'Pesquisar código do item...'
               }
               aria-label={
-                modoBusca === 'grupo'
-                  ? 'Pesquisar grupo de item'
+                modoBusca === 'tipo'
+                  ? 'Pesquisar tipo de item'
                   : 'Pesquisar código do item'
               }
             />
@@ -2566,24 +2566,24 @@ export default function Galpao3D({
           </CardEstoque>
 
           <CardEstoque
-            titulo="Grupos de item"
-            situacao={`${numero(gruposItem.length)} no armazém`}
+            titulo="Tipos de item"
+            situacao={`${numero(tiposItem.length)} no armazém`}
             tom="azul"
           >
             <ul className={`${estilos.linhas} ${estilos.rolavel}`}>
-              {gruposItem.map((grupo) => (
-                <li key={grupo.codigo}>
+              {tiposItem.map((tipo) => (
+                <li key={tipo.codigo}>
                   <button
                     type="button"
-                    disabled={grupo.codigo === 'SEM GRUPO'}
-                    onClick={() => pesquisar('grupo', grupo.codigo)}
-                    title="Pesquisar este grupo"
+                    disabled={tipo.codigo === 'SEM TIPO'}
+                    onClick={() => pesquisar('tipo', tipo.codigo)}
+                    title="Pesquisar este tipo"
                   >
                     <span>
-                      <i style={{ background: grupo.cor }} />
-                      {grupo.codigo}
+                      <i style={{ background: tipo.cor }} />
+                      {tipo.codigo}
                     </span>
-                    <b>{numero(grupo.total)}</b>
+                    <b>{numero(tipo.total)}</b>
                   </button>
                 </li>
               ))}
@@ -2597,8 +2597,8 @@ export default function Galpao3D({
                 <b>{numero(indicadores.totalItens)}</b>
               </li>
               <li>
-                <span data-tom="neutro">Grupos de item</span>
-                <b>{numero(gruposItem.length)}</b>
+                <span data-tom="neutro">Tipos de item</span>
+                <b>{numero(tiposItem.length)}</b>
               </li>
               <li>
                 <span data-tom="neutro">Armazéns identificados</span>
@@ -2752,13 +2752,13 @@ export default function Galpao3D({
                     : 'Não informado'}
                 </p>
 
-                {/* Grupo(s) de item (citg) com a cor correspondente */}
-                <h3>Grupo de item</h3>
+                {/* Tipo(s) de item (ctyp) com a cor correspondente */}
+                <h3>Tipo de item</h3>
                 {caixaSelecionada.grupos.length ? (
                   <div className={estilos.chips}>
                     {caixaSelecionada.grupos.map((grupo) => (
                       <span key={grupo}>
-                        <i style={{ backgroundColor: corDoGrupo(grupo) }} />
+                        <i style={{ backgroundColor: corDoTipo(grupo) }} />
                         {grupo}
                       </span>
                     ))}

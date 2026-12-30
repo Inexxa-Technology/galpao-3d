@@ -19,8 +19,8 @@ export interface Unidade {
   nivel: string | number | null;
   posicao: string | number | null;
 
-  // Grupo de item (citg) — usado para colorir as caixas por grupo
-  grupoItem: string | null;
+  // Tipo de item (ctyp) — usado para colorir as caixas por tipo
+  tipoItem: string | null;
 
   sfst: string | number | null;
 

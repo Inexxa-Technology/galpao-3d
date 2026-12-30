@@ -13,7 +13,7 @@ export function normalizarUnidade(registro) {
         nivel: registro.cdf_nivl,
         posicao: registro.cdf_psca,
 
-        grupoItem: registro.citg,
+        tipoItem: registro.ctyp,
         sfst: registro.sfst
 
     };

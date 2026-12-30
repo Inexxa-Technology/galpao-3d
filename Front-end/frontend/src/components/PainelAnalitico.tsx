@@ -12,7 +12,7 @@ type Linha = {
   pai: string;
   armazem: string;
   item: string;
-  grupo: string;
+  tipoItem: string;
   quantidade: number;
   unidade: string;
   local: string;
@@ -59,7 +59,7 @@ const COLUNAS: Coluna[] = [
   { chave: 'huid', titulo: 'Und. Gestão', tipo: 'texto', valor: (l) => l.huid },
   { chave: 'armazem', titulo: 'Armazém', tipo: 'texto', valor: (l) => l.armazem },
   { chave: 'item', titulo: 'Item', tipo: 'texto', valor: (l) => l.item },
-  { chave: 'grupo', titulo: 'Grupo', tipo: 'texto', valor: (l) => l.grupo },
+  { chave: 'tipoItem', titulo: 'Tipo', tipo: 'texto', valor: (l) => l.tipoItem },
   { chave: 'quantidade', titulo: 'Qtd', tipo: 'num', valor: (l) => l.quantidade, classe: estilos.num },
   { chave: 'unidade', titulo: 'Un.', tipo: 'texto', valor: (l) => l.unidade },
   { chave: 'local', titulo: 'Local', tipo: 'texto', valor: (l) => l.local },
@@ -91,7 +91,7 @@ export default function PainelAnalitico({
       pai: String(u.unidadeGestaoPai ?? '').trim(),
       armazem: String(u.armazem ?? '').trim(),
       item: String(u.item ?? '').trim(),
-      grupo: String(u.grupoItem ?? '').trim().toUpperCase(),
+      tipoItem: String(u.tipoItem ?? '').trim().toUpperCase(),
       quantidade: Number(u.quantidade) || 0,
       unidade: String(u.unidade ?? '').trim(),
       local: String(u.localizacao ?? '').trim(),
@@ -157,7 +157,7 @@ function AbaLista({ linhas, armazens }: { linhas: Linha[]; armazens: string[] })
         (l) =>
           normalizar(l.huid).includes(termo) ||
           normalizar(l.item).includes(termo) ||
-          normalizar(l.grupo).includes(termo) ||
+          normalizar(l.tipoItem).includes(termo) ||
           normalizar(l.local).includes(termo) ||
           normalizar(l.lote).includes(termo),
       );
@@ -193,7 +193,7 @@ function AbaLista({ linhas, armazens }: { linhas: Linha[]; armazens: string[] })
           type="search"
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
-          placeholder="Buscar por item, HUID, grupo, local, lote..."
+          placeholder="Buscar por item, HUID, tipo, local, lote..."
           className={estilos.busca}
           aria-label="Buscar unidades"
         />
